@@ -25,6 +25,13 @@ typedef void (^MPCAuthorizeCompletion)(NSString * _Nullable error);
 - (BOOL)restoreSession;
 /// Starts Discord authorization UI. Only call after an explicit settings-UI tap.
 - (void)authorizeWithCompletion:(MPCAuthorizeCompletion)completion;
+/// Starts OAuth in the external browser (Safari): copies the authorization URL to
+/// the pasteboard and opens it. The app must forward the incoming callback URL
+/// to handleExternalAuthorizationCallback:.
+- (void)beginExternalAuthorizationWithCompletion:(MPCAuthorizeCompletion)completion;
+/// Handles the `discord-<APP_ID>:/authorize/callback?...` redirect from Safari.
+/// Returns YES when the URL belongs to this client.
+- (BOOL)handleExternalAuthorizationCallback:(NSURL *)url;
 /// Deletes the Keychain session and clears/disconnects the current Presence.
 - (void)signOut;
 

@@ -248,13 +248,40 @@ static BOOL MPCIsMobileRPCTableViewRow(UITableView *tableView, NSIndexPath *inde
 }
 %end
 
+static BOOL MPCHandleIncomingURL(NSURL *url) {
+    if (![url isKindOfClass:NSURL.class]) return NO;
+    if (![url.scheme.lowercaseString hasPrefix:@"discord-"]) return NO;
+    MPCDiscordClient *client = MPCClient();
+    if (!client) return NO;
+    return [client handleExternalAuthorizationCallback:url];
+}
+
+%hook YTAppDelegate
+- (BOOL)application:(UIApplication *)application openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey, id> *)options {
+    if (MPCHandleIncomingURL(url)) return YES;
+    return %orig;
+}
+%end
+
+%hook YTSceneDelegate
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts {
+    BOOL handled = NO;
+    for (UIOpenURLContext *context in URLContexts) {
+        if (MPCHandleIncomingURL(context.URL)) handled = YES;
+    }
+    if (!handled) %orig;
+}
+%end
+
 %ctor {
     Class rpc = NSClassFromString(@"YTPDiscordRPC");
     if (!rpc) return;
     MPCConfigureExistingRPC();
     MPCInstallRPCRedirect(rpc);
     MPCStartLocalServer();
-    if (MPCMobileIsEnabled()) (void)[MPCClient() restoreSession];
+    // Always restore the Discord session so the link status is correct after a
+    // relaunch, even when the "show on Discord" switch is still off.
+    (void)[MPCClient() restoreSession];
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     if (![defaults boolForKey:@"mpcOnboardingShown"]) {
         [defaults setBool:YES forKey:@"mpcOnboardingShown"];

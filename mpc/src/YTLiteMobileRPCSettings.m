@@ -62,6 +62,10 @@ static UIViewController *YPMCWindowRootController(void) {
     self.statusLabel.numberOfLines = 0;
     self.statusLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
     self.statusLabel.textColor = UIColor.secondaryLabelColor;
+    __weak typeof(self) weakSelf = self;
+    YPMobileDiscordClient().statusChanged = ^{
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf refreshStatus]; });
+    };
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -97,10 +101,13 @@ static UIViewController *YPMCWindowRootController(void) {
         return;
     }
     if (client.isAuthorizing) return; // Ignore repeated taps while Discord's sheet is open.
-    [client authorizeWithCompletion:^(NSString *error) {
+    // Use Safari (external browser) instead of the in-app ASWebAuthenticationSession,
+    // which YTLite's login workaround closes. The URL is also copied to the pasteboard.
+    [client beginExternalAuthorizationWithCompletion:^(NSString *error) {
         [self refreshStatus];
         if (error) [self showTitle:@"Discord と連携できません" message:error];
     }];
+    [self showTitle:@"Safari で Discord の認可画面を開きます" message:@"認可 URL をクリップボードにコピーしました。Safari が開かない場合は、コピーした URL を Safari に貼り付けて開いてください。認可後に YouTube へ戻ると自動で連携が完了します。"];
 }
 
 - (void)signOutTapped {

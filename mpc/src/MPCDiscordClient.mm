@@ -1,5 +1,6 @@
 #import "MPCDiscordClient.h"
 #import <Security/Security.h>
+#import <UIKit/UIKit.h>
 
 // discordpp implementation must live in exactly one translation unit.
 #define DISCORDPP_IMPLEMENTATION
@@ -271,6 +272,141 @@ static MPCDiscordClient *MPCSharedClient;
                 });
         });
     });
+}
+
+static NSString *MPCPercentEncode(NSString *value) {
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"];
+    return [value stringByAddingPercentEncodingWithAllowedCharacters:allowed] ?: @"";
+}
+
+- (void)beginExternalAuthorizationWithCompletion:(MPCAuthorizeCompletion)completion {
+    MPCOnMain(^{
+        if (self.isReady) {
+            if (completion) completion(nil);
+            return;
+        }
+        if (self.authorizing) {
+            if (completion) completion(@"Discordの認可画面はすでに開いています。");
+            return;
+        }
+        self.authorizing = YES;
+        self.authorizationCompletion = [completion copy];
+        std::shared_ptr<discordpp::Client> discord = self->_discord;
+        uint64_t appID = self->_appID;
+        auto verifier = discord->CreateAuthorizationCodeVerifier();
+        std::string verifierSecret = verifier.Verifier();
+        std::string challenge = verifier.Challenge().Challenge();
+        std::string scopes = discordpp::Client::GetDefaultPresenceScopes();
+        NSString *state = [NSUUID UUID].UUIDString;
+        NSString *redirect = [NSString stringWithFormat:@"discord-%llu:/authorize/callback", appID];
+        NSString *urlText = [NSString stringWithFormat:
+            @"https://discord.com/oauth2/authorize?client_id=%llu&response_type=code&redirect_uri=%@&scope=%@&code_challenge=%@&code_challenge_method=S256&state=%@",
+            appID,
+            MPCPercentEncode(redirect),
+            MPCPercentEncode(MPCStd(scopes)),
+            MPCPercentEncode(MPCStd(challenge)),
+            MPCPercentEncode(state)];
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        [defaults setObject:MPCStd(verifierSecret) forKey:@"mpcExternalCodeVerifier"];
+        [defaults setObject:state forKey:@"mpcExternalState"];
+        [defaults synchronize];
+        UIPasteboard.generalPasteboard.string = urlText;
+        NSLog(@"[YouTubePlus RPC] Opening Discord authorization in Safari: %@", urlText);
+        NSURL *url = [NSURL URLWithString:urlText];
+        if (!url) {
+            [self failAuthorization:@"Discordの認可URLを作成できませんでした。"];
+            return;
+        }
+        [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+    });
+}
+
+- (BOOL)handleExternalAuthorizationCallback:(NSURL *)url {
+    if (![url isKindOfClass:NSURL.class]) return NO;
+    uint64_t appID = self->_appID;
+    NSString *expectedScheme = [NSString stringWithFormat:@"discord-%llu", appID].lowercaseString;
+    if (![url.scheme.lowercaseString isEqualToString:expectedScheme]) return NO;
+    NSURLComponents *components = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+    NSString *code = nil;
+    NSString *state = nil;
+    NSString *error = nil;
+    for (NSURLQueryItem *item in components.queryItems) {
+        if ([item.name isEqualToString:@"code"]) code = item.value;
+        else if ([item.name isEqualToString:@"state"]) state = item.value;
+        else if ([item.name isEqualToString:@"error"]) error = item.value;
+    }
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *savedState = [defaults stringForKey:@"mpcExternalState"];
+    NSString *verifier = [defaults stringForKey:@"mpcExternalCodeVerifier"];
+    if (error.length) {
+        MPCOnMain(^{ [self failAuthorization:[NSString stringWithFormat:@"Discordの認可が失敗しました: %@", error]]; });
+        return YES;
+    }
+    if (!code.length || !verifier.length) {
+        MPCOnMain(^{ [self failAuthorization:@"Discordの認可コードを取得できませんでした。"]; });
+        return YES;
+    }
+    if (savedState.length && state.length && ![savedState isEqualToString:state]) {
+        MPCOnMain(^{ [self failAuthorization:@"Discordの認可stateが一致しません。"]; });
+        return YES;
+    }
+    [defaults removeObjectForKey:@"mpcExternalCodeVerifier"];
+    [defaults removeObjectForKey:@"mpcExternalState"];
+    NSString *redirect = [NSString stringWithFormat:@"discord-%llu:/authorize/callback", appID];
+    std::string codeText = MPCC(code);
+    std::string verifierText = MPCC(verifier);
+    std::string redirectText = MPCC(redirect);
+    MPCOnMain(^{
+        if (!self.authorizing) self.authorizing = YES;
+        std::shared_ptr<discordpp::Client> discord = self->_discord;
+        uint64_t app = self->_appID;
+        __weak MPCDiscordClient *weak = self;
+        discord->GetToken(app, codeText, verifierText, redirectText,
+            [weak, discord](discordpp::ClientResult tokenResult, std::string access,
+                            std::string refresh, discordpp::AuthorizationTokenType type,
+                            int32_t expiresIn, std::string scopes) {
+                NSString *accessText = MPCStd(access);
+                NSString *refreshText = MPCStd(refresh);
+                if (!tokenResult.Successful() || type != discordpp::AuthorizationTokenType::Bearer ||
+                    expiresIn <= 0 || !MPCValidToken(accessText, refreshText)) {
+                    NSString *message = MPCResultError(tokenResult.Error(), @"Discordのトークン取得に失敗しました。Public ClientとRedirect URIを確認してください。");
+                    MPCOnMain(^{ [weak failAuthorization:message]; });
+                    return;
+                }
+                NSString *tokenPair = [NSString stringWithFormat:@"%@\n%@", accessText, refreshText];
+                NSError *saveError = MPCWriteToken([tokenPair dataUsingEncoding:NSUTF8StringEncoding]);
+                if (saveError) {
+                    MPCOnMain(^{ [weak failAuthorization:saveError.localizedDescription]; });
+                    return;
+                }
+                std::string bearer = access;
+                std::string refreshed = refresh;
+                MPCOnMain(^{
+                    MPCDiscordClient *strong = weak;
+                    if (!strong) return;
+                    strong.session = [NSUUID UUID];
+                    strong.hasSession = YES;
+                    strong.needsClear = YES;
+                    strong.publishing = NO;
+                    strong->_refreshToken = refreshed;
+                    [strong setStatus:@"connecting" notify:YES];
+                    discord->UpdateToken(discordpp::AuthorizationTokenType::Bearer, bearer,
+                        [weak, discord](discordpp::ClientResult r) {
+                            MPCOnMain(^{
+                                MPCDiscordClient *current = weak;
+                                if (!current) return;
+                                if (!r.Successful()) {
+                                    [current failAuthorization:MPCResultError(r.Error(), @"トークン設定に失敗しました。")];
+                                    return;
+                                }
+                                current.publishing = NO;
+                                if (current.hasSession) discord->Connect();
+                            });
+                        });
+                });
+            });
+    });
+    return YES;
 }
 
 - (BOOL)restoreSession {
