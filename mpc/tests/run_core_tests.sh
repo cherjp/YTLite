@@ -11,3 +11,4 @@ xcrun clang -fobjc-arc -fblocks -I"$ROOT/include" \
   -framework Foundation -framework CoreFoundation \
   -o "$TMP/mpc-core-tests"
 "$TMP/mpc-core-tests"
+# CI trigger
