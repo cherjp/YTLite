@@ -42,10 +42,10 @@ int main(void) {
         check(activity.startTimestamp.longLongValue == 57500, @"start timestamp in ms");
         check(activity.endTimestamp.longLongValue == 270500, @"end timestamp in ms");
         check(activity.buttons.count == 1, @"button present");
-        check([activity.buttons[0][@"url"] isEqualToString:@"https://youtu.be/dQw4w9WgXcQ"], @"button URL");
+        check([[activity.buttons.firstObject objectForKey:@"url"] isEqualToString:@"https://youtu.be/dQw4w9WgXcQ"], @"button URL");
 
         NSMutableDictionary *pausedBody = [playing() mutableCopy];
-        pausedBody[@"state"] = @"paused";
+        [pausedBody setObject:@"paused" forKey:@"state"];
         MPCMediaUpdate *paused = MPCParseMediaUpdate(pausedBody);
         check(paused != nil && !paused.playing && !paused.stopped, @"paused state");
         MPCActivity *pausedActivity = MPCActivityFromUpdate(paused, 100000, 42500);
@@ -59,12 +59,12 @@ int main(void) {
         check(MPCParseMediaUpdate((NSDictionary *)@[]) == nil, @"non-dictionary rejected");
 
         NSMutableDictionary *odd = [playing() mutableCopy];
-        odd[@"title"] = @17;
-        odd[@"channel"] = @"x";
-        odd[@"video_id"] = @"bad/id?x=1";
-        odd[@"current_time"] = @YES;
-        odd[@"total_time"] = @0;
-        odd[@"thumbnail_url"] = @"";
+        [odd setObject:@17 forKey:@"title"];
+        [odd setObject:@"x" forKey:@"channel"];
+        [odd setObject:@"bad/id?x=1" forKey:@"video_id"];
+        [odd setObject:@(YES) forKey:@"current_time"];
+        [odd setObject:@0 forKey:@"total_time"];
+        [odd setObject:@"" forKey:@"thumbnail_url"];
         MPCMediaUpdate *oddUpdate = MPCParseMediaUpdate(odd);
         check(oddUpdate.title.length == 0, @"non-string title becomes empty");
         check(oddUpdate.currentTime == 0, @"boolean time ignored");
@@ -76,8 +76,8 @@ int main(void) {
         check(oddActivity.startTimestamp == nil, @"zero duration has no timer");
 
         NSMutableDictionary *oneCharTitle = [playing() mutableCopy];
-        oneCharTitle[@"title"] = @"x";
-        oneCharTitle[@"total_time"] = @(-1);
+        [oneCharTitle setObject:@"x" forKey:@"title"];
+        [oneCharTitle setObject:@(-1) forKey:@"total_time"];
         MPCMediaUpdate *oneUpdate = MPCParseMediaUpdate(oneCharTitle);
         MPCActivity *oneActivity = MPCActivityFromUpdate(oneUpdate, 100000, 0);
         check([oneActivity.details isEqualToString:@"x "], @"one-char title padded");
