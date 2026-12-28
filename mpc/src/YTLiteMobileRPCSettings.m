@@ -85,7 +85,9 @@ static UIViewController *YPMCWindowRootController(void) {
 - (void)refreshStatus {
     self.displaySwitch.on = [NSUserDefaults.standardUserDefaults boolForKey:kYPMobileRPCEnabled];
     self.statusLabel.text = YPMCStatusText(YPMobileDiscordClient());
-    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
+    if (self.isViewLoaded && self.view.window) {
+        [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
+    }
 }
 
 - (void)showTitle:(NSString *)title message:(NSString *)message {
@@ -107,7 +109,7 @@ static UIViewController *YPMCWindowRootController(void) {
         [self refreshStatus];
         if (error) [self showTitle:@"Discord と連携できません" message:error];
     }];
-    [self showTitle:@"Safari で Discord の認可画面を開きます" message:@"認可 URL をクリップボードにコピーしました。Safari が開かない場合は、コピーした URL を Safari に貼り付けて開いてください。認可後に YouTube へ戻ると自動で連携が完了します。"];
+    self.statusLabel.text = @"Safari で認可してください（URL をコピーしました）";
 }
 
 - (void)signOutTapped {
@@ -136,10 +138,14 @@ static UIViewController *YPMCWindowRootController(void) {
 
 - (nullable NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     (void)tableView;
+    NSString *base;
     if (section == 0) {
-        return @"有効にすると YTLite の視聴情報をこの iPhone から直接 Discord に送ります。PC 上の RPC アプリや同じ Wi-Fi は不要です。";
+        base = @"有効にすると YTLite の視聴情報をこの iPhone から直接 Discord に送ります。PC 上の RPC アプリや同じ Wi-Fi は不要です。";
+        NSString *log = [NSUserDefaults.standardUserDefaults stringForKey:@"mpcDebugLog"] ?: @"";
+        return [base stringByAppendingFormat:@"\n\n--- Debug Log ---\n%@", log];
     }
-    return @"初回のみ Discord の認可が必要です。トークンはこのアプリの Keychain にのみ保存され、HTTP 応答には含まれません。";
+    base = @"初回のみ Discord の認可が必要です。トークンはこのアプリの Keychain にのみ保存され、HTTP 応答には含まれません。";
+    return base;
 }
 
 - (UITableViewCell *)cellWithStyle:(UITableViewCellStyle)style {

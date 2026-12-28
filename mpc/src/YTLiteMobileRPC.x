@@ -13,6 +13,7 @@ static NSString *const kMPCLocalEndpoint = @"http://127.0.0.1:3000/update";
 static NSString *const kMPCLegacySuite = @"com.dvntm.ytlite";
 
 extern void YPMCPresentMobileRPCSettings(void);
+extern void MPCLogMessage(NSString *message);
 
 static NSString *MPCDiscordURLScheme(void) {
     // The build replaces this placeholder with discord-<numeric Application ID>.
@@ -81,18 +82,22 @@ static void MPCMirrorCurrentPresence(void) {
 }
 
 void YPMCMobileRPCSetEnabled(BOOL enabled) {
+    MPCLogMessage([NSString stringWithFormat:@"SetEnabled(%d) begin", enabled]);
     [NSUserDefaults.standardUserDefaults setBool:enabled forKey:kMPCMobileEnabled];
     [NSUserDefaults.standardUserDefaults synchronize];
     MPCDiscordClient *client = MPCClient();
     if (!enabled) {
         if (client.isReady) [client clearPresence];
+        MPCLogMessage(@"SetEnabled: disabled");
         return;
     }
     if (client) {
-        (void)[client restoreSession];
+        BOOL restored = [client restoreSession];
+        MPCLogMessage([NSString stringWithFormat:@"SetEnabled: restoreSession=%d", restored]);
         // The next player update will connect; also push current state if ready.
         MPCMirrorCurrentPresence();
     }
+    MPCLogMessage(@"SetEnabled: end");
 }
 
 static void MPCStartLocalServer(void) {

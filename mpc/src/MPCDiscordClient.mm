@@ -47,6 +47,28 @@ static void MPCOnSDK(dispatch_block_t block) {
     dispatch_async(MPCSDKQueue(), block);
 }
 
+// Lightweight on-device diagnostic log. Kept in NSUserDefaults and shown at the
+// bottom of the Mobile Discord RPC settings screen so freezes can be diagnosed
+// without a Console.
+void MPCLogMessage(NSString *message) {
+    NSLog(@"[YouTubePlus RPC] %@", message);
+    static NSDateFormatter *formatter;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        formatter = [NSDateFormatter new];
+        formatter.dateFormat = @"HH:mm:ss.SSS";
+    });
+    NSString *line = [NSString stringWithFormat:@"%@ %@\n", [formatter stringFromDate:[NSDate date]], message];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *existing = [defaults stringForKey:@"mpcDebugLog"] ?: @"";
+    NSString *updated = [existing stringByAppendingString:line];
+    NSArray<NSString *> *lines = [updated componentsSeparatedByString:@"\n"];
+    if (lines.count > 40) {
+        updated = [[lines subarrayWithRange:NSMakeRange(lines.count - 40, 40)] componentsJoinedByString:@"\n"];
+    }
+    [defaults setObject:updated forKey:@"mpcDebugLog"];
+}
+
 static NSString *MPCStatusName(discordpp::Client::Status status) {
     switch (status) {
         case discordpp::Client::Status::Disconnected: return @"disconnected";
@@ -194,6 +216,7 @@ static MPCDiscordClient *MPCSharedClient;
     BOOL ready = [status isEqualToString:@"ready"] && self.session != nil;
     self.ready = ready;
     [self setStatus:status notify:NO];
+    MPCLogMessage([NSString stringWithFormat:@"status=%@ ready=%d%@%@", status, ready, error ? @" err=" : @"", error ?: @""]);
     if (error) NSLog(@"[YouTubePlus RPC] %@", error);
     if (ready) {
         self.needsPublish = self.currentActivity != nil;
@@ -307,6 +330,7 @@ static NSString *MPCPercentEncode(NSString *value) {
         }
         self.authorizing = YES;
         self.authorizationCompletion = [completion copy];
+        MPCLogMessage(@"beginExternal: start");
         std::shared_ptr<discordpp::Client> discord = self->_discord;
         uint64_t appID = self->_appID;
         MPCOnSDK(^{
@@ -328,6 +352,7 @@ static NSString *MPCPercentEncode(NSString *value) {
             [defaults setObject:state forKey:@"mpcExternalState"];
             [defaults synchronize];
             MPCOnMain(^{
+                MPCLogMessage(@"beginExternal: opening Safari");
                 UIPasteboard.generalPasteboard.string = urlText;
                 NSLog(@"[YouTubePlus RPC] Opening Discord authorization in Safari: %@", urlText);
                 NSURL *url = [NSURL URLWithString:urlText];
@@ -358,6 +383,7 @@ static NSString *MPCPercentEncode(NSString *value) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSString *savedState = [defaults stringForKey:@"mpcExternalState"];
     NSString *verifier = [defaults stringForKey:@"mpcExternalCodeVerifier"];
+    MPCLogMessage([NSString stringWithFormat:@"handleExternal: code=%@ state=%@ verifier=%@", code.length ? @"yes" : @"no", state ?: @"", verifier.length ? @"yes" : @"no"]);
     if (error.length) {
         MPCOnMain(^{ [self failAuthorization:[NSString stringWithFormat:@"Discordの認可が失敗しました: %@", error]]; });
         return YES;
@@ -380,11 +406,13 @@ static NSString *MPCPercentEncode(NSString *value) {
     std::shared_ptr<discordpp::Client> discord = self->_discord;
     uint64_t app = self->_appID;
     __weak MPCDiscordClient *weak = self;
+    MPCLogMessage(@"handleExternal: GetToken queued");
     MPCOnSDK(^{
         discord->GetToken(app, codeText, verifierText, redirectText,
             [weak, discord](discordpp::ClientResult tokenResult, std::string access,
                             std::string refresh, discordpp::AuthorizationTokenType type,
                             int32_t expiresIn, std::string scopes) {
+                MPCLogMessage([NSString stringWithFormat:@"handleExternal: GetToken success=%d", tokenResult.Successful()]);
                 NSString *accessText = MPCStd(access);
                 NSString *refreshText = MPCStd(refresh);
                 if (!tokenResult.Successful() || type != discordpp::AuthorizationTokenType::Bearer ||
@@ -428,8 +456,9 @@ static NSString *MPCPercentEncode(NSString *value) {
 
 - (BOOL)restoreSession {
     if (![NSThread isMainThread] || self.hasSession || self.authorizing) return NO;
+    MPCLogMessage(@"restoreSession: begin");
     NSData *data = nil;
-    if (MPCReadToken(&data) != nil || !data) return NO;
+    if (MPCReadToken(&data) != nil || !data) { MPCLogMessage(@"restoreSession: no token"); return NO; }
     NSArray<NSString *> *parts = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] componentsSeparatedByString:@"\n"];
     if (parts.count != 2 || !parts[0].length || !parts[1].length) {
         MPCClearToken();
@@ -443,12 +472,17 @@ static NSString *MPCPercentEncode(NSString *value) {
     _refreshToken = MPCC(parts[1]);
     std::shared_ptr<discordpp::Client> discord = _discord;
     __weak MPCDiscordClient *weak = self;
+    MPCLogMessage(@"restoreSession: token found, UpdateToken queued");
     MPCOnSDK(^{
         discord->UpdateToken(discordpp::AuthorizationTokenType::Bearer, access,
             [weak, discord](discordpp::ClientResult result) {
+                MPCLogMessage([NSString stringWithFormat:@"restoreSession: UpdateToken success=%d", result.Successful()]);
                 if (!result.Successful()) return;
                 MPCOnMain(^{
-                    if (weak.hasSession) MPCOnSDK(^{ discord->Connect(); });
+                    if (weak.hasSession) {
+                        MPCLogMessage(@"restoreSession: Connect queued");
+                        MPCOnSDK(^{ discord->Connect(); });
+                    }
                 });
             });
     });
