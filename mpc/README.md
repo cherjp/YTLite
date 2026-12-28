@@ -154,12 +154,23 @@ YouTubePlus_MobileRPC.ipa
 # Python: 設定置換と IPA 整形のテスト
 python3 -m unittest discover -s mpc/tests -p 'test_*.py' -v
 
-# macOS: Foundation のみを使うコアテスト
+# Foundation のみを使うコアテスト
+# macOS: Xcode Command Line Tools で実行
+# Ubuntu: sudo apt install clang gnustep-devel gobjc libblocksruntime-dev 後に実行
 bash mpc/tests/run_core_tests.sh
 ```
 
 `mpc/src` を直接置換したくない場合は、テスト用にコピーして `configure-discord.py` を実行してください。
-CI では macos-latest 上の `.github/workflows/mpc-tests.yml` がコアテストを実行します。
+CI では Ubuntu 上の `.github/workflows/mpc-tests.yml` がコアテストを実行します。
+
+実装時に確認したこと:
+
+- 設定置換・IPA 整形スクリプトの Python テストが成功
+- GNUstep Foundation 上で Objective-C のコアテスト（JSON 状態、タイムスタンプ、フォールバック、URL 検証など）が成功
+- 実物の Discord Social SDK ヘッダー／iOS 実機バイナリに対して Theos で Tweak のコンパイルとリンクが成功
+- IPA への SDK 同梱・URL スキーム追加はテスト用 IPA で機械的に検証済み
+
+実機の YouTube 上での Discord 認可・プロフィール表示は未確認です。最初のビルド後に設定画面で動作を確認してください。
 
 ### Tweak を単体でビルド
 
