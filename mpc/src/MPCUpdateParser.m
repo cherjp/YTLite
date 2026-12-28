@@ -1,5 +1,4 @@
 #import "MPCUpdateParser.h"
-#import <CoreFoundation/CoreFoundation.h>
 #import <math.h>
 #import <string.h>
 
@@ -48,8 +47,8 @@ static NSString *MPCString(NSDictionary<NSString *, id> *body, NSString *key) {
 static double MPCFiniteNumber(NSDictionary<NSString *, id> *body, NSString *key) {
     id value = body[key];
     if (![value isKindOfClass:NSNumber.class]) return 0;
-    // Booleans are NSNumber subclasses, but are never playback timestamps.
-    if (value == (id)kCFBooleanTrue || value == (id)kCFBooleanFalse) return 0;
+    // Only real floating-point timestamps are accepted. NSNumber booleans have
+    // type 'c' or 'B' (not 'd'/'f'), so they are rejected along with integers.
     const char *type = [value objCType];
     if (type && (strcmp(type, @encode(double)) == 0 || strcmp(type, @encode(float)) == 0)) {
         double number = [value doubleValue];
