@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
+#import <math.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import "MPCActivity.h"
@@ -221,6 +222,49 @@ static BOOL MPCIsMobileRPCTableViewRow(UITableView *tableView, NSIndexPath *inde
     if ([cell.reuseIdentifier isEqualToString:@"YTLiteMobileRPCItem"]) return YES;
     return [cell.textLabel.text isEqualToString:@"Mobile Discord RPC"];
 }
+
+// YTLite's YTPDiscordRPC puts media.currentTime / media.totalTime into the JSON
+// body with -[NSNumber numberWithDouble:]. On live streams one of those can be
+// NaN/Inf, and NSJSONSerialization throws an uncaught NSInvalidArgumentException
+// ("Invalid number value (NaN) in JSON write"), crashing the app. Sanitize the
+// body before it is serialized.
+static id MPCSanitizeJSONValue(id value) {
+    if ([value isKindOfClass:NSDictionary.class]) {
+        NSDictionary *dictionary = (NSDictionary *)value;
+        NSMutableDictionary *out = [NSMutableDictionary dictionaryWithCapacity:dictionary.count];
+        for (id key in dictionary) {
+            out[key] = MPCSanitizeJSONValue(dictionary[key]);
+        }
+        return out;
+    }
+    if ([value isKindOfClass:NSArray.class]) {
+        NSArray *array = (NSArray *)value;
+        NSMutableArray *out = [NSMutableArray arrayWithCapacity:array.count];
+        for (id item in array) {
+            [out addObject:MPCSanitizeJSONValue(item)];
+        }
+        return out;
+    }
+    if ([value isKindOfClass:NSNumber.class]) {
+        double number = [(NSNumber *)value doubleValue];
+        if (!isfinite(number)) return @0;
+        return value;
+    }
+    return value;
+}
+
+%hook YTPDiscordRPC
+- (id)buildBody {
+    return MPCSanitizeJSONValue(%orig);
+}
+- (void)_send:(id)body {
+    @try {
+        %orig;
+    } @catch (NSException *exception) {
+        NSLog(@"[YTLite Mobile RPC] Ignored RPC send exception: %@", exception);
+    }
+}
+%end
 
 %hook YTPPlayerSettings
 - (void)setShowsDiscordPresence:(BOOL)value {
