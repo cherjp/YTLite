@@ -50,7 +50,7 @@ static void MPCOnSDK(dispatch_block_t block) {
 // Lightweight on-device diagnostic log. Kept in NSUserDefaults and shown at the
 // bottom of the Mobile Discord RPC settings screen so freezes can be diagnosed
 // without a Console.
-void MPCLogMessage(NSString *message) {
+extern "C" void MPCLogMessage(NSString *message) {
     NSLog(@"[YouTubePlus RPC] %@", message);
     static NSDateFormatter *formatter;
     static dispatch_once_t onceToken;
