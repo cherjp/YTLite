@@ -53,11 +53,16 @@ static id MPCLegacyRPC(void) {
 static MPCMediaUpdate *MPCMediaFromLegacy(id media) {
     if (![media respondsToSelector:NSSelectorFromString(@"isPaused")]) return nil;
     BOOL paused = ((BOOL (*)(id, SEL))objc_msgSend)(media, NSSelectorFromString(@"isPaused"));
+    NSString *videoID = MPCObjectProperty(media, @"videoID") ?: @"";
+    NSString *thumbnail = MPCObjectProperty(media, @"thumbnailURL") ?: @"";
+    if (thumbnail.length == 0 && videoID.length > 0) {
+        thumbnail = [NSString stringWithFormat:@"https://i.ytimg.com/vi/%@/hqdefault.jpg", videoID];
+    }
     return [[MPCMediaUpdate alloc] initWithStopped:NO playing:!paused
                                              title:MPCObjectProperty(media, @"title") ?: @""
                                            channel:MPCObjectProperty(media, @"author") ?: @""
-                                           videoID:MPCObjectProperty(media, @"videoID") ?: @""
-                                      thumbnailURL:MPCObjectProperty(media, @"thumbnailURL") ?: @""
+                                           videoID:videoID
+                                      thumbnailURL:thumbnail
                                        currentTime:MPCDoubleProperty(media, @"currentTime")
                                          totalTime:MPCDoubleProperty(media, @"totalTime")];
 }
@@ -113,10 +118,21 @@ static void MPCStartMirrorTimer(void) {
             id media = MPCObjectProperty(MPCLegacyRPC(), @"media");
             if (!media) return;
             MPCMediaUpdate *update = MPCMediaFromLegacy(media);
-            if (!update) return;
+            if (!update || update.title.length == 0) return;
             static NSString *lastVideoID;
-            if (![lastVideoID isEqualToString:update.videoID]) {
-                lastVideoID = [update.videoID copy];
+            static NSString *lastTitle;
+            static BOOL lastPlaying;
+            static NSTimeInterval lastPublish;
+            NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+            BOOL changed = ![lastVideoID isEqualToString:update.videoID] ||
+                           ![lastTitle isEqualToString:update.title] ||
+                           lastPlaying != update.playing;
+            if (!changed && now - lastPublish < 5.0) return;
+            lastVideoID = [update.videoID copy];
+            lastTitle = [update.title copy];
+            lastPlaying = update.playing;
+            lastPublish = now;
+            if (changed) {
                 MPCLogMessage([NSString stringWithFormat:@"mirror: video=%@ title=%@", update.videoID, update.title]);
             }
             MPCPublishUpdate(update, NO);
@@ -131,7 +147,12 @@ static void MPCStartLocalServer(void) {
     dispatch_once(&onceToken, ^{
         server = [MPCPhoneServer new];
         server.updateSink = ^BOOL(MPCMediaUpdate *update) {
-            if (MPCMobileIsEnabled()) MPCPublishUpdate(update, NO);
+            if (!MPCMobileIsEnabled()) return YES;
+            // YTLite sometimes posts a loading/empty update while switching videos.
+            // Publishing it would overwrite the presence with "Unknown video"; the
+            // mirror timer publishes the real title as soon as it is available.
+            if (!update.stopped && update.title.length == 0) return YES;
+            MPCPublishUpdate(update, NO);
             // YTLite's existing client expects an accepted local server response.
             // Discord connection state is reported separately by /health.
             return YES;
