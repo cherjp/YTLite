@@ -165,7 +165,7 @@ static MPCDiscordClient *MPCSharedClient;
         _discord->SetApplicationId(_appID);
         _discord->SetEngineManagedAudioSession(true);
         __weak MPCDiscordClient *weak = self;
-        _discord->AddLogCallback([weak](std::string message, discordpp::LoggingSeverity severity) {
+        _discord->AddLogCallback([](std::string message, discordpp::LoggingSeverity severity) {
             if (severity <= discordpp::LoggingSeverity::Warning) {
                 MPCLogMessage([NSString stringWithFormat:@"sdk: %@", MPCStd(message)]);
             }
