@@ -31,35 +31,6 @@ static void MPCOnMain(dispatch_block_t block) {
     if (NSThread.isMainThread) block(); else dispatch_async(dispatch_get_main_queue(), block);
 }
 
-// Every Discord SDK call and discordpp::RunCallbacks() runs on this single serial
-// queue. Calling the SDK from the main thread (UpdateToken/Connect/etc.) could
-// block while the callback pump was running on another thread and hang the UI.
-static dispatch_queue_t MPCSDKQueue(void) {
-    static dispatch_queue_t queue;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        queue = dispatch_queue_create("com.dvntm.ytlite.mobile-rpc.sdk", DISPATCH_QUEUE_SERIAL);
-    });
-    return queue;
-}
-
-static void MPCOnSDK(dispatch_block_t block) {
-    dispatch_async(MPCSDKQueue(), block);
-}
-
-// The callback pump must NOT share the SDK call queue: blocking calls such as
-// GetToken/UpdateToken hold their queue until they return, and the SDK only
-// delivers their results when discordpp::RunCallbacks() runs. If the pump were
-// on the same serial queue it would never get a chance to run (deadlock).
-static dispatch_queue_t MPCPumpQueue(void) {
-    static dispatch_queue_t queue;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        queue = dispatch_queue_create("com.dvntm.ytlite.mobile-rpc.pump", DISPATCH_QUEUE_SERIAL);
-    });
-    return queue;
-}
-
 // Lightweight on-device diagnostic log. Kept in NSUserDefaults and shown at the
 // bottom of the Mobile Discord RPC settings screen so freezes can be diagnosed
 // without a Console.
@@ -137,17 +108,6 @@ static void MPCClearToken(void) {
     SecItemDelete((__bridge CFDictionaryRef)MPCKeychainQuery());
 }
 
-static void MPCStartCallbackPump(void) {
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        dispatch_queue_t queue = MPCPumpQueue();
-        dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
-        dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC, 10 * NSEC_PER_MSEC);
-        dispatch_source_set_event_handler(timer, ^{ discordpp::RunCallbacks(); });
-        dispatch_resume(timer);
-    });
-}
-
 static BOOL MPCValidToken(NSString *access, NSString *refresh) {
     return access.length > 0 && refresh.length > 0 &&
            [access rangeOfString:@"\n"].location == NSNotFound &&
@@ -172,6 +132,7 @@ static BOOL MPCValidToken(NSString *access, NSString *refresh) {
     std::shared_ptr<discordpp::Client> _discord;
     uint64_t _appID;
     std::string _refreshToken;
+    NSTimer *_pumpTimer;
 }
 
 static MPCDiscordClient *MPCSharedClient;
@@ -201,7 +162,14 @@ static MPCDiscordClient *MPCSharedClient;
         _appID = strtoull(applicationID.UTF8String, NULL, 10);
         _status = @"disconnected";
         _discord = std::make_shared<discordpp::Client>();
+        _discord->SetApplicationId(_appID);
+        _discord->SetEngineManagedAudioSession(true);
         __weak MPCDiscordClient *weak = self;
+        _discord->AddLogCallback([weak](std::string message, discordpp::LoggingSeverity severity) {
+            if (severity <= discordpp::LoggingSeverity::Warning) {
+                MPCLogMessage([NSString stringWithFormat:@"sdk: %@", MPCStd(message)]);
+            }
+        }, discordpp::LoggingSeverity::Warning);
         _discord->SetStatusChangedCallback([weak](discordpp::Client::Status state,
                                                  discordpp::Client::Error error, int32_t detail) {
             NSString *name = MPCStatusName(state);
@@ -213,9 +181,19 @@ static MPCDiscordClient *MPCSharedClient;
         _discord->SetTokenExpirationCallback([weak] {
             MPCOnMain(^{ [weak renewSession]; });
         });
-        MPCStartCallbackPump();
+        // The Discord Social SDK is single-threaded: discordpp::RunCallbacks() must
+        // be pumped from the main run loop, and every SDK call is made on the main
+        // thread (the SDK's async work happens on its own threads). Running the
+        // pump on a background queue or calling the SDK from another thread caused
+        // GetToken callbacks to never be delivered and the UI to hang.
+        _pumpTimer = [NSTimer timerWithTimeInterval:0.1 target:self selector:@selector(pumpCallbacks) userInfo:nil repeats:YES];
+        [[NSRunLoop mainRunLoop] addTimer:_pumpTimer forMode:NSRunLoopCommonModes];
     }
     return self;
+}
+
+- (void)pumpCallbacks {
+    discordpp::RunCallbacks();
 }
 
 - (void)setStatus:(NSString *)status notify:(BOOL)notify {
@@ -263,65 +241,65 @@ static MPCDiscordClient *MPCSharedClient;
         self.authorizationCompletion = [completion copy];
         std::shared_ptr<discordpp::Client> discord = self->_discord;
         uint64_t appID = self->_appID;
+        auto verifier = discord->CreateAuthorizationCodeVerifier();
+        std::string codeSecret = verifier.Verifier();
+        discordpp::AuthorizationArgs args{};
+        args.SetClientId(appID);
+        args.SetScopes(discordpp::Client::GetDefaultPresenceScopes());
+        args.SetCodeChallenge(verifier.Challenge());
         __weak MPCDiscordClient *weak = self;
-        MPCOnSDK(^{
-            auto verifier = discord->CreateAuthorizationCodeVerifier();
-            std::string codeSecret = verifier.Verifier();
-            discordpp::AuthorizationArgs args{};
-            args.SetClientId(appID);
-            args.SetScopes(discordpp::Client::GetDefaultPresenceScopes());
-            args.SetCodeChallenge(verifier.Challenge());
 
-            discord->Authorize(args, [weak, discord, appID, codeSecret](discordpp::ClientResult result,
-                                                                      std::string code, std::string redirectURI) {
-                if (!result.Successful()) {
-                    NSString *message = MPCResultError(result.Error(), @"Discordの認可がキャンセルされたか失敗しました。");
-                    MPCOnMain(^{ [weak failAuthorization:message]; });
-                    return;
-                }
-                // Private app with Public Client enabled; the PKCE verifier stays on-device.
-                discord->GetToken(appID, code, codeSecret, redirectURI,
-                    [weak, discord](discordpp::ClientResult tokenResult, std::string access,
-                                    std::string refresh, discordpp::AuthorizationTokenType type,
-                                    int32_t expiresIn, std::string scopes) {
-                        NSString *accessText = MPCStd(access);
-                        NSString *refreshText = MPCStd(refresh);
-                        if (!tokenResult.Successful() || type != discordpp::AuthorizationTokenType::Bearer ||
-                            expiresIn <= 0 || !MPCValidToken(accessText, refreshText)) {
-                            NSString *message = MPCResultError(tokenResult.Error(), @"Discordのトークン取得に失敗しました。Public ClientとRedirect URIを確認してください。");
-                            MPCOnMain(^{ [weak failAuthorization:message]; });
-                            return;
-                        }
-                        NSString *tokenPair = [NSString stringWithFormat:@"%@\n%@", accessText, refreshText];
-                        NSError *error = MPCWriteToken([tokenPair dataUsingEncoding:NSUTF8StringEncoding]);
-                        if (error) {
-                            MPCOnMain(^{ [weak failAuthorization:error.localizedDescription]; });
-                            return;
-                        }
-                        std::string bearer = access;
-                        std::string refreshed = refresh;
-                        MPCOnMain(^{
-                            MPCDiscordClient *strong = weak;
-                            if (!strong.authorizing) return;
-                            strong.session = [NSUUID UUID];
-                            strong.hasSession = YES;
-                            strong.needsClear = YES;
-                            strong.publishing = NO;
-                            strong->_refreshToken = refreshed;
-                            [strong setStatus:@"connecting" notify:YES];
-                        });
+        discord->Authorize(args, [weak, discord, appID, codeSecret](discordpp::ClientResult result,
+                                                                  std::string code, std::string redirectURI) {
+            if (!result.Successful()) {
+                NSString *message = MPCResultError(result.Error(), @"Discordの認可がキャンセルされたか失敗しました。");
+                MPCOnMain(^{ [weak failAuthorization:message]; });
+                return;
+            }
+            // Private app with Public Client enabled; the PKCE verifier stays on-device.
+            discord->GetToken(appID, code, codeSecret, redirectURI,
+                [weak, discord](discordpp::ClientResult tokenResult, std::string access,
+                                std::string refresh, discordpp::AuthorizationTokenType type,
+                                int32_t expiresIn, std::string scopes) {
+                    NSString *accessText = MPCStd(access);
+                    NSString *refreshText = MPCStd(refresh);
+                    if (!tokenResult.Successful() || type != discordpp::AuthorizationTokenType::Bearer ||
+                        expiresIn <= 0 || !MPCValidToken(accessText, refreshText)) {
+                        NSString *message = MPCResultError(tokenResult.Error(), @"Discordのトークン取得に失敗しました。Public ClientとRedirect URIを確認してください。");
+                        MPCOnMain(^{ [weak failAuthorization:message]; });
+                        return;
+                    }
+                    NSString *tokenPair = [NSString stringWithFormat:@"%@\n%@", accessText, refreshText];
+                    NSError *error = MPCWriteToken([tokenPair dataUsingEncoding:NSUTF8StringEncoding]);
+                    if (error) {
+                        MPCOnMain(^{ [weak failAuthorization:error.localizedDescription]; });
+                        return;
+                    }
+                    std::string bearer = access;
+                    std::string refreshed = refresh;
+                    MPCOnMain(^{
+                        MPCDiscordClient *strong = weak;
+                        if (!strong.authorizing) return;
+                        strong.session = [NSUUID UUID];
+                        strong.hasSession = YES;
+                        strong.needsClear = YES;
+                        strong.publishing = NO;
+                        strong->_refreshToken = refreshed;
+                        [strong setStatus:@"connecting" notify:YES];
                         discord->UpdateToken(discordpp::AuthorizationTokenType::Bearer, bearer,
                             [weak, discord](discordpp::ClientResult r) {
-                                if (!r.Successful()) {
-                                    NSString *message = MPCResultError(r.Error(), @"トークン設定に失敗しました。");
-                                    MPCOnMain(^{ [weak failAuthorization:message]; });
-                                    return;
-                                }
-                                MPCOnMain(^{ weak.publishing = NO; });
-                                discord->Connect();
+                                MPCOnMain(^{
+                                    MPCDiscordClient *current = weak;
+                                    if (!r.Successful()) {
+                                        [current failAuthorization:MPCResultError(r.Error(), @"トークン設定に失敗しました。")];
+                                        return;
+                                    }
+                                    current.publishing = NO;
+                                    if (current.hasSession) discord->Connect();
+                                });
                             });
                     });
-            });
+                });
         });
     });
 }
@@ -346,36 +324,32 @@ static NSString *MPCPercentEncode(NSString *value) {
         MPCLogMessage(@"beginExternal: start");
         std::shared_ptr<discordpp::Client> discord = self->_discord;
         uint64_t appID = self->_appID;
-        MPCOnSDK(^{
-            auto verifier = discord->CreateAuthorizationCodeVerifier();
-            std::string verifierSecret = verifier.Verifier();
-            std::string challenge = verifier.Challenge().Challenge();
-            std::string scopes = discordpp::Client::GetDefaultPresenceScopes();
-            NSString *state = [NSUUID UUID].UUIDString;
-            NSString *redirect = [NSString stringWithFormat:@"discord-%llu:/authorize/callback", appID];
-            NSString *urlText = [NSString stringWithFormat:
-                @"https://discord.com/oauth2/authorize?client_id=%llu&response_type=code&redirect_uri=%@&scope=%@&code_challenge=%@&code_challenge_method=S256&state=%@",
-                appID,
-                MPCPercentEncode(redirect),
-                MPCPercentEncode(MPCStd(scopes)),
-                MPCPercentEncode(MPCStd(challenge)),
-                MPCPercentEncode(state)];
-            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-            [defaults setObject:MPCStd(verifierSecret) forKey:@"mpcExternalCodeVerifier"];
-            [defaults setObject:state forKey:@"mpcExternalState"];
-            [defaults synchronize];
-            MPCOnMain(^{
-                MPCLogMessage(@"beginExternal: opening Safari");
-                UIPasteboard.generalPasteboard.string = urlText;
-                NSLog(@"[YouTubePlus RPC] Opening Discord authorization in Safari: %@", urlText);
-                NSURL *url = [NSURL URLWithString:urlText];
-                if (!url) {
-                    [self failAuthorization:@"Discordの認可URLを作成できませんでした。"];
-                    return;
-                }
-                [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
-            });
-        });
+        auto verifier = discord->CreateAuthorizationCodeVerifier();
+        std::string verifierSecret = verifier.Verifier();
+        std::string challenge = verifier.Challenge().Challenge();
+        std::string scopes = discordpp::Client::GetDefaultPresenceScopes();
+        NSString *state = [NSUUID UUID].UUIDString;
+        NSString *redirect = [NSString stringWithFormat:@"discord-%llu:/authorize/callback", appID];
+        NSString *urlText = [NSString stringWithFormat:
+            @"https://discord.com/oauth2/authorize?client_id=%llu&response_type=code&redirect_uri=%@&scope=%@&code_challenge=%@&code_challenge_method=S256&state=%@",
+            appID,
+            MPCPercentEncode(redirect),
+            MPCPercentEncode(MPCStd(scopes)),
+            MPCPercentEncode(MPCStd(challenge)),
+            MPCPercentEncode(state)];
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        [defaults setObject:MPCStd(verifierSecret) forKey:@"mpcExternalCodeVerifier"];
+        [defaults setObject:state forKey:@"mpcExternalState"];
+        [defaults synchronize];
+        UIPasteboard.generalPasteboard.string = urlText;
+        MPCLogMessage(@"beginExternal: opening Safari");
+        NSLog(@"[YouTubePlus RPC] Opening Discord authorization in Safari: %@", urlText);
+        NSURL *url = [NSURL URLWithString:urlText];
+        if (!url) {
+            [self failAuthorization:@"Discordの認可URLを作成できませんでした。"];
+            return;
+        }
+        [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
     });
 }
 
@@ -415,12 +389,12 @@ static NSString *MPCPercentEncode(NSString *value) {
     std::string codeText = MPCC(code);
     std::string verifierText = MPCC(verifier);
     std::string redirectText = MPCC(redirect);
-    MPCOnMain(^{ if (!self.authorizing) self.authorizing = YES; });
     std::shared_ptr<discordpp::Client> discord = self->_discord;
     uint64_t app = self->_appID;
     __weak MPCDiscordClient *weak = self;
-    MPCLogMessage(@"handleExternal: GetToken queued");
-    MPCOnSDK(^{
+    MPCOnMain(^{
+        if (!self.authorizing) self.authorizing = YES;
+        MPCLogMessage(@"handleExternal: GetToken calling");
         discord->GetToken(app, codeText, verifierText, redirectText,
             [weak, discord](discordpp::ClientResult tokenResult, std::string access,
                             std::string refresh, discordpp::AuthorizationTokenType type,
@@ -451,17 +425,20 @@ static NSString *MPCPercentEncode(NSString *value) {
                     strong.publishing = NO;
                     strong->_refreshToken = refreshed;
                     [strong setStatus:@"connecting" notify:YES];
+                    discord->UpdateToken(discordpp::AuthorizationTokenType::Bearer, bearer,
+                        [weak, discord](discordpp::ClientResult r) {
+                            MPCOnMain(^{
+                                MPCDiscordClient *current = weak;
+                                if (!current) return;
+                                if (!r.Successful()) {
+                                    [current failAuthorization:MPCResultError(r.Error(), @"トークン設定に失敗しました。")];
+                                    return;
+                                }
+                                current.publishing = NO;
+                                if (current.hasSession) discord->Connect();
+                            });
+                        });
                 });
-                discord->UpdateToken(discordpp::AuthorizationTokenType::Bearer, bearer,
-                    [weak, discord](discordpp::ClientResult r) {
-                        if (!r.Successful()) {
-                            NSString *message = MPCResultError(r.Error(), @"トークン設定に失敗しました。");
-                            MPCOnMain(^{ [weak failAuthorization:message]; });
-                            return;
-                        }
-                        MPCOnMain(^{ weak.publishing = NO; });
-                        discord->Connect();
-                    });
             });
     });
     return YES;
@@ -475,6 +452,7 @@ static NSString *MPCPercentEncode(NSString *value) {
     NSArray<NSString *> *parts = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] componentsSeparatedByString:@"\n"];
     if (parts.count != 2 || !parts[0].length || !parts[1].length) {
         MPCClearToken();
+        MPCLogMessage(@"restoreSession: invalid token");
         return NO;
     }
     self.session = [NSUUID UUID];
@@ -485,20 +463,18 @@ static NSString *MPCPercentEncode(NSString *value) {
     _refreshToken = MPCC(parts[1]);
     std::shared_ptr<discordpp::Client> discord = _discord;
     __weak MPCDiscordClient *weak = self;
-    MPCLogMessage(@"restoreSession: token found, UpdateToken queued");
-    MPCOnSDK(^{
-        discord->UpdateToken(discordpp::AuthorizationTokenType::Bearer, access,
-            [weak, discord](discordpp::ClientResult result) {
-                MPCLogMessage([NSString stringWithFormat:@"restoreSession: UpdateToken success=%d", result.Successful()]);
-                if (!result.Successful()) return;
-                MPCOnMain(^{
-                    if (weak.hasSession) {
-                        MPCLogMessage(@"restoreSession: Connect queued");
-                        MPCOnSDK(^{ discord->Connect(); });
-                    }
-                });
+    MPCLogMessage(@"restoreSession: token found, UpdateToken calling");
+    discord->UpdateToken(discordpp::AuthorizationTokenType::Bearer, access,
+        [weak, discord](discordpp::ClientResult result) {
+            MPCLogMessage([NSString stringWithFormat:@"restoreSession: UpdateToken success=%d", result.Successful()]);
+            if (!result.Successful()) return;
+            MPCOnMain(^{
+                if (weak.hasSession) {
+                    MPCLogMessage(@"restoreSession: Connect calling");
+                    discord->Connect();
+                }
             });
-    });
+        });
     return YES;
 }
 
@@ -507,59 +483,54 @@ static NSString *MPCPercentEncode(NSString *value) {
     self.refreshing = YES;
     NSUUID *session = self.session;
     std::shared_ptr<discordpp::Client> discord = _discord;
-    uint64_t appID = _appID;
-    std::string refreshToken = _refreshToken;
     __weak MPCDiscordClient *weak = self;
-    MPCOnSDK(^{
-        discord->RefreshToken(appID, refreshToken,
-            [weak, discord, session](discordpp::ClientResult result, std::string access, std::string refresh,
-                                     discordpp::AuthorizationTokenType type, int32_t expiresIn, std::string scopes) {
-                NSString *accessText = MPCStd(access);
-                NSString *refreshText = MPCStd(refresh);
-                if (!result.Successful() || type != discordpp::AuthorizationTokenType::Bearer ||
-                    expiresIn <= 0 || !MPCValidToken(accessText, refreshText)) {
-                    MPCOnMain(^{
-                        if (![weak.session isEqual:session]) return;
-                        weak.refreshing = NO;
-                        MPCClearToken();
-                        weak.session = nil;
-                        weak.hasSession = NO;
-                        weak.ready = NO;
-                        weak.currentActivity = nil;
-                        weak.needsPublish = NO;
-                        weak.needsClear = NO;
-                        [weak setStatus:@"auth_expired" notify:YES];
-                        MPCOnSDK(^{ discord->Disconnect(); });
-                    });
-                    return;
-                }
-                NSString *pair = [NSString stringWithFormat:@"%@\n%@", accessText, refreshText];
-                NSError *saveError = MPCWriteToken([pair dataUsingEncoding:NSUTF8StringEncoding]);
-                std::string bearer = access;
-                std::string rotated = refresh;
+    discord->RefreshToken(_appID, _refreshToken,
+        [weak, discord, session](discordpp::ClientResult result, std::string access, std::string refresh,
+                                 discordpp::AuthorizationTokenType type, int32_t expiresIn, std::string scopes) {
+            NSString *accessText = MPCStd(access);
+            NSString *refreshText = MPCStd(refresh);
+            if (!result.Successful() || type != discordpp::AuthorizationTokenType::Bearer ||
+                expiresIn <= 0 || !MPCValidToken(accessText, refreshText)) {
                 MPCOnMain(^{
                     if (![weak.session isEqual:session]) return;
-                    MPCDiscordClient *strong = weak;
-                    if (!strong) return;
-                    strong.refreshing = NO;
-                    strong->_refreshToken = rotated;
-                    if (saveError) {
-                        weak.ready = NO;
-                        [weak setStatus:@"auth_error" notify:YES];
-                        return;
-                    }
+                    weak.refreshing = NO;
+                    MPCClearToken();
+                    weak.session = nil;
+                    weak.hasSession = NO;
                     weak.ready = NO;
-                    [weak setStatus:@"connecting" notify:NO];
+                    weak.currentActivity = nil;
+                    weak.needsPublish = NO;
+                    weak.needsClear = NO;
+                    [weak setStatus:@"auth_expired" notify:YES];
+                    discord->Disconnect();
                 });
-                if (saveError) return;
+                return;
+            }
+            NSString *pair = [NSString stringWithFormat:@"%@\n%@", accessText, refreshText];
+            NSError *saveError = MPCWriteToken([pair dataUsingEncoding:NSUTF8StringEncoding]);
+            std::string bearer = access;
+            std::string rotated = refresh;
+            MPCOnMain(^{
+                if (![weak.session isEqual:session]) return;
+                MPCDiscordClient *strong = weak;
+                if (!strong) return;
+                strong.refreshing = NO;
+                strong->_refreshToken = rotated;
+                if (saveError) {
+                    weak.ready = NO;
+                    [weak setStatus:@"auth_error" notify:YES];
+                    return;
+                }
+                weak.ready = NO;
+                [weak setStatus:@"connecting" notify:NO];
                 discord->UpdateToken(type, bearer, [weak, discord, session](discordpp::ClientResult r) {
                     if (!r.Successful()) return;
                     MPCOnMain(^{
-                        if ([weak.session isEqual:session]) MPCOnSDK(^{ discord->Connect(); });
+                        if ([weak.session isEqual:session]) discord->Connect();
                     });
                 });
             });
-    });
+        });
 }
 
 - (void)signOut {
@@ -576,11 +547,8 @@ static NSString *MPCPercentEncode(NSString *value) {
         self.authorizationCompletion = nil;
         self.authorizing = NO;
         self->_refreshToken.clear();
-        std::shared_ptr<discordpp::Client> discord = self->_discord;
-        MPCOnSDK(^{
-            discord->ClearRichPresence();
-            discord->Disconnect();
-        });
+        self->_discord->ClearRichPresence();
+        self->_discord->Disconnect();
         [self setStatus:@"disconnected" notify:YES];
     });
 }
@@ -628,27 +596,25 @@ static NSString *MPCPercentEncode(NSString *value) {
 
 - (void)publishNext {
     if (!self.isReady || self.publishing) return;
-    std::shared_ptr<discordpp::Client> discord = _discord;
     if (self.needsClear) {
         self.needsClear = NO;
         self.needsPublish = NO;
-        MPCOnSDK(^{ discord->ClearRichPresence(); });
+        _discord->ClearRichPresence();
     }
     if (!self.needsPublish || !self.currentActivity) return;
     self.needsPublish = NO;
     self.publishing = YES;
     MPCActivity *media = self.currentActivity;
     discordpp::Activity sdk = [self activityFor:media];
+    std::shared_ptr<discordpp::Client> discord = _discord;
     __weak MPCDiscordClient *weak = self;
-    MPCOnSDK(^{
-        discord->UpdateRichPresence(sdk, [weak](discordpp::ClientResult result) {
-            NSString *error = result.Successful() ? nil : MPCResultError(result.Error(), @"UpdateRichPresence failed");
-            MPCOnMain(^{
-                weak.publishing = NO;
-                if (error) NSLog(@"[YouTubePlus RPC] %@", error);
-                if (weak.needsClear) [weak publishNext];
-                else if (weak.needsPublish) [weak publishNext];
-            });
+    discord->UpdateRichPresence(sdk, [weak](discordpp::ClientResult result) {
+        NSString *error = result.Successful() ? nil : MPCResultError(result.Error(), @"UpdateRichPresence failed");
+        MPCOnMain(^{
+            weak.publishing = NO;
+            if (error) NSLog(@"[YouTubePlus RPC] %@", error);
+            if (weak.needsClear) [weak publishNext];
+            else if (weak.needsPublish) [weak publishNext];
         });
     });
 }
@@ -665,10 +631,7 @@ static NSString *MPCPercentEncode(NSString *value) {
     self.currentActivity = nil;
     self.needsPublish = NO;
     self.needsClear = NO;
-    if (!self.publishing) {
-        std::shared_ptr<discordpp::Client> discord = _discord;
-        MPCOnSDK(^{ discord->ClearRichPresence(); });
-    }
+    if (!self.publishing) _discord->ClearRichPresence();
 }
 
 @end
