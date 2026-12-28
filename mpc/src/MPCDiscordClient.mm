@@ -47,6 +47,19 @@ static void MPCOnSDK(dispatch_block_t block) {
     dispatch_async(MPCSDKQueue(), block);
 }
 
+// The callback pump must NOT share the SDK call queue: blocking calls such as
+// GetToken/UpdateToken hold their queue until they return, and the SDK only
+// delivers their results when discordpp::RunCallbacks() runs. If the pump were
+// on the same serial queue it would never get a chance to run (deadlock).
+static dispatch_queue_t MPCPumpQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        queue = dispatch_queue_create("com.dvntm.ytlite.mobile-rpc.pump", DISPATCH_QUEUE_SERIAL);
+    });
+    return queue;
+}
+
 // Lightweight on-device diagnostic log. Kept in NSUserDefaults and shown at the
 // bottom of the Mobile Discord RPC settings screen so freezes can be diagnosed
 // without a Console.
@@ -127,7 +140,7 @@ static void MPCClearToken(void) {
 static void MPCStartCallbackPump(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        dispatch_queue_t queue = MPCSDKQueue();
+        dispatch_queue_t queue = MPCPumpQueue();
         dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
         dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC, 10 * NSEC_PER_MSEC);
         dispatch_source_set_event_handler(timer, ^{ discordpp::RunCallbacks(); });
