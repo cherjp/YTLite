@@ -129,9 +129,11 @@ jobs:
           test -s discord-sdk.zip
           mkdir -p discord-sdk-unpacked
           unzip -q discord-sdk.zip -d discord-sdk-unpacked
-          framework="$(find discord-sdk-unpacked -type d -path '*/ios-arm64/discord_partner_sdk.framework' | head -n 1)"
+          # The official archive ships both lib/debug and lib/release. Embed
+          # the release build, never the large debug framework.
+          framework="$(find discord-sdk-unpacked -type d -path '*/lib/release/*/ios-arm64/discord_partner_sdk.framework' | head -n 1)"
           if [ -z "$framework" ]; then
-            framework="$(find discord-sdk-unpacked -type d -path '*ios-arm64*discord_partner_sdk.framework' | grep -v simulator | head -n 1)"
+            framework="$(find discord-sdk-unpacked -type d -path '*/ios-arm64/discord_partner_sdk.framework' | grep -v '/debug/' | grep -v simulator | head -n 1)"
           fi
           if [ -z "$framework" ]; then
             echo "::error::Device slice ios-arm64/discord_partner_sdk.framework was not found in the SDK archive."
@@ -139,6 +141,7 @@ jobs:
             exit 1
           fi
           echo "Found Discord SDK device framework: $framework"
+          file "$framework/discord_partner_sdk"
           mkdir -p "$THEOS/vendor/discord"
           rm -rf "$THEOS/vendor/discord/discord_partner_sdk.framework"
           cp -R "$framework" "$THEOS/vendor/discord/discord_partner_sdk.framework"

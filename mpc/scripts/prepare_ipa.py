@@ -50,7 +50,15 @@ def sdk_prefixes(path: pathlib.Path) -> list[str]:
         found.add(framework_path)
     if not found:
         raise SystemExit(f"No device discord_partner_sdk.framework found in {path}")
-    return sorted(found)
+    # The official SDK archive contains both lib/debug and lib/release. Prefer
+    # the release slice for the embedded IPA; debug is much larger and not for
+    # distribution. If no release path exists, ignore any non-release debug
+    # directory rather than failing just because both were shipped together.
+    release = {item for item in found if "/release/" in item}
+    if release:
+        return sorted(release)
+    non_debug = {item for item in found if "/debug/" not in item.lower()}
+    return sorted(non_debug or found)
 
 
 def main() -> int:
