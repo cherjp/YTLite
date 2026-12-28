@@ -2,18 +2,16 @@
 #import <math.h>
 #import <string.h>
 
-@interface MPCMediaUpdate ()
-@property (nonatomic, assign, readwrite) BOOL stopped;
-@property (nonatomic, assign, readwrite) BOOL playing;
-@property (nonatomic, copy, readwrite) NSString *title;
-@property (nonatomic, copy, readwrite) NSString *channel;
-@property (nonatomic, copy, readwrite) NSString *videoID;
-@property (nonatomic, copy, readwrite) NSString *thumbnailURL;
-@property (nonatomic, assign, readwrite) NSTimeInterval currentTime;
-@property (nonatomic, assign, readwrite) NSTimeInterval totalTime;
-@end
-
 @implementation MPCMediaUpdate
+
+@synthesize stopped = _stopped;
+@synthesize playing = _playing;
+@synthesize title = _title;
+@synthesize channel = _channel;
+@synthesize videoID = _videoID;
+@synthesize thumbnailURL = _thumbnailURL;
+@synthesize currentTime = _currentTime;
+@synthesize totalTime = _totalTime;
 
 - (instancetype)initWithStopped:(BOOL)stopped
                         playing:(BOOL)playing
@@ -40,12 +38,12 @@
 @end
 
 static NSString *MPCString(NSDictionary<NSString *, id> *body, NSString *key) {
-    id value = body[key];
+    id value = [body objectForKey:key];
     return [value isKindOfClass:NSString.class] ? value : @"";
 }
 
 static double MPCFiniteNumber(NSDictionary<NSString *, id> *body, NSString *key) {
-    id value = body[key];
+    id value = [body objectForKey:key];
     if (![value isKindOfClass:NSNumber.class]) return 0;
     // Only real floating-point timestamps are accepted. NSNumber booleans have
     // type 'c' or 'B' (not 'd'/'f'), so they are rejected along with integers.
@@ -59,7 +57,7 @@ static double MPCFiniteNumber(NSDictionary<NSString *, id> *body, NSString *key)
 
 MPCMediaUpdate *MPCParseMediaUpdate(NSDictionary<NSString *, id> *body) {
     if (![body isKindOfClass:NSDictionary.class]) return nil;
-    id state = body[@"state"];
+    id state = [body objectForKey:@"state"];
     // Empty `{}` and an explicitly unknown string must not clear a playing video.
     // Only the old wire format's `stopped` clears presence.
     if (![state isKindOfClass:NSString.class]) return nil;

@@ -4,7 +4,17 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// A validated update from YTLite's existing local Discord RPC client.
 /// `currentTime` and `totalTime` are in seconds, `stopped` carries no media.
-@interface MPCMediaUpdate : NSObject
+@interface MPCMediaUpdate : NSObject {
+@private
+    BOOL _stopped;
+    BOOL _playing;
+    NSString *_title;
+    NSString *_channel;
+    NSString *_videoID;
+    NSString *_thumbnailURL;
+    NSTimeInterval _currentTime;
+    NSTimeInterval _totalTime;
+}
 @property (nonatomic, assign, readonly) BOOL stopped;
 @property (nonatomic, assign, readonly) BOOL playing;
 @property (nonatomic, copy, readonly) NSString *title;

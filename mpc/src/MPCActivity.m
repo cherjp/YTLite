@@ -1,6 +1,17 @@
 #import "MPCActivity.h"
 
 @implementation MPCActivity
+
+@synthesize details = _details;
+@synthesize state = _state;
+@synthesize largeImage = _largeImage;
+@synthesize largeText = _largeText;
+@synthesize smallImage = _smallImage;
+@synthesize smallText = _smallText;
+@synthesize startTimestamp = _startTimestamp;
+@synthesize endTimestamp = _endTimestamp;
+@synthesize buttons = _buttons;
+
 @end
 
 static NSString *MPCLimitText(NSString *text, NSUInteger limit) {
