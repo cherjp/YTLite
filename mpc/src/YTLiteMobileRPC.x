@@ -129,6 +129,10 @@ static void MPCConfigureExistingRPC(void) {
     NSUserDefaults *legacy = [[NSUserDefaults alloc] initWithSuiteName:kMPCLegacySuite];
     [legacy setObject:kMPCLocalEndpoint forKey:@"rpcAddress"];
     [legacy setBool:YES forKey:@"discordRPC"];
+    [legacy synchronize];
+    // Some YTLite builds read the same keys from the app's standard domain.
+    [NSUserDefaults.standardUserDefaults setObject:kMPCLocalEndpoint forKey:@"rpcAddress"];
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"discordRPC"];
 
     Class playerSettingsClass = NSClassFromString(@"YTPPlayerSettings");
     SEL sharedSettings = NSSelectorFromString(@"sharedSettings");
