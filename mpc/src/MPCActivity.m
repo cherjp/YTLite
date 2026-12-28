@@ -14,10 +14,25 @@
 
 @end
 
+// Discord limits activity text fields to 128 UTF-8 bytes (not characters).
+// Japanese titles can exceed that even when shorter than 128 characters, which
+// makes Discord reject the whole presence update (the RPC then never appears).
 static NSString *MPCLimitText(NSString *text, NSUInteger limit) {
-    if (text.length <= limit) return text;
-    NSRange range = [text rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, limit)];
-    return [text substringWithRange:range];
+    if (text.length == 0) return text;
+    if ([text lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= limit) return text;
+    NSMutableString *out = [NSMutableString string];
+    [text enumerateSubstringsInRange:NSMakeRange(0, text.length)
+                             options:NSStringEnumerationByComposedCharacterSequences
+                          usingBlock:^(NSString *substring, NSRange substringRange, NSRange enclosingRange, BOOL *stop) {
+        NSUInteger current = [out lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+        NSUInteger addition = [substring lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+        if (current + addition > limit) {
+            *stop = YES;
+            return;
+        }
+        [out appendString:substring];
+    }];
+    return out;
 }
 
 MPCActivity *MPCActivityFromUpdate(MPCMediaUpdate *update, int64_t nowMilliseconds, int64_t positionMilliseconds) {
