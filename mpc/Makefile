@@ -17,7 +17,7 @@ $(TWEAK_NAME)_FILES = src/MPCUpdateParser.m src/MPCActivity.m src/MPCPhoneServer
 $(TWEAK_NAME)_FRAMEWORKS = UIKit Foundation Security
 $(TWEAK_NAME)_CFLAGS = -fobjc-arc -fblocks -Wno-deprecated-declarations -Iinclude
 $(TWEAK_NAME)_OBJCFLAGS = -fobjc-arc -fblocks -Wno-deprecated-declarations -Iinclude
-$(TWEAK_NAME)_CCFLAGS = -fobjc-arc -fblocks -Iinclude -F$(DISCORD_SDK_DIR)
+$(TWEAK_NAME)_CCFLAGS = -fobjc-arc -fblocks -fno-modules -fno-cxx-modules -Iinclude -F$(DISCORD_SDK_DIR)
 $(TWEAK_NAME)_CCFLAGS += -std=gnu++20
 $(TWEAK_NAME)_LDFLAGS = -F$(DISCORD_SDK_DIR) -framework discord_partner_sdk -Wl,-rpath,@executable_path/Frameworks
 
