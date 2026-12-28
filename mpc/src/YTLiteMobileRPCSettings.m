@@ -40,9 +40,12 @@ static UIViewController *YPMCWindowRootController(void) {
     return root;
 }
 
+extern void MPCLogMessage(NSString *message);
+
 @interface YTLiteMobileRPCSettingsController : UITableViewController
 @property (nonatomic, strong) UISwitch *displaySwitch;
 @property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, weak) UITableViewCell *statusCell;
 @end
 
 @implementation YTLiteMobileRPCSettingsController
@@ -78,16 +81,23 @@ static UIViewController *YPMCWindowRootController(void) {
 }
 
 - (void)displayChanged:(UISwitch *)sender {
-    YPMCMobileRPCSetEnabled(sender.isOn);
-    [self refreshStatus];
+    BOOL on = sender.isOn;
+    MPCLogMessage([NSString stringWithFormat:@"displayChanged(%d)", on]);
+    // Do the work after the switch's event handler returns. Calling back into the
+    // table view (reloadSections) synchronously from here could deadlock UIKit.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        YPMCMobileRPCSetEnabled(on);
+        MPCLogMessage(@"displayChanged: SetEnabled returned");
+        [self refreshStatus];
+        MPCLogMessage(@"displayChanged: done");
+    });
 }
 
 - (void)refreshStatus {
     self.displaySwitch.on = [NSUserDefaults.standardUserDefaults boolForKey:kYPMobileRPCEnabled];
-    self.statusLabel.text = YPMCStatusText(YPMobileDiscordClient());
-    if (self.isViewLoaded && self.view.window) {
-        [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
-    }
+    NSString *text = YPMCStatusText(YPMobileDiscordClient());
+    self.statusLabel.text = text;
+    self.statusCell.detailTextLabel.text = text;
 }
 
 - (void)showTitle:(NSString *)title message:(NSString *)message {
@@ -176,6 +186,7 @@ static UIViewController *YPMCWindowRootController(void) {
         UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
         cell.textLabel.text = @"Discord 接続状態";
         cell.detailTextLabel.text = YPMCStatusText(YPMobileDiscordClient());
+        self.statusCell = cell;
         return cell;
     }
     if (indexPath.row == 0) {

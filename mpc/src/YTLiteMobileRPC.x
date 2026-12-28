@@ -195,6 +195,9 @@ static void MPCAppendSettingsSection(id model) {
     [(id)row setValue:@"Mobile Discord RPC" forKey:@"title"];
     [(id)row setValue:@"YTLiteMobileRPCItem" forKey:@"identifier"];
     [(id)row setValue:@"Discord と連携・オン/オフ" forKey:@"subtitle"];
+    // DVNCell type 5 is the tappable link/button row (disclosure chevron), as used by
+    // +[DVNCell cellWithTitle:subtitle:handler:]. The default type 0 renders a switch.
+    [(id)row setValue:@5 forKey:@"type"];
     [(id)tableSection setValue:@"Mobile Discord RPC" forKey:@"header"];
     [(id)tableSection setValue:@"YTLiteMobileRPCItem" forKey:@"identifier"];
 
