@@ -1,0 +1,22 @@
+name: Verify Mobile Discord RPC core
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "mpc/**"
+      - ".github/workflows/mpc-tests.yml"
+  pull_request:
+    paths:
+      - "mpc/**"
+      - ".github/workflows/mpc-tests.yml"
+
+jobs:
+  core-tests:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Test configuration and IPA preparation scripts
+        run: python3 -m unittest discover -s mpc/tests -p 'test_*.py' -v
+      - name: Compile and run Foundation-only core tests
+        run: bash mpc/tests/run_core_tests.sh
