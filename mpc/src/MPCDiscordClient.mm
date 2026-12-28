@@ -105,7 +105,7 @@ static BOOL MPCValidToken(NSString *access, NSString *refresh) {
 @interface MPCDiscordClient ()
 @property (nonatomic, copy, readwrite) NSString *status;
 @property (nonatomic, assign) BOOL ready;
-@property (nonatomic, assign) BOOL authorizing;
+@property (nonatomic, assign, readwrite, getter=isAuthorizing) BOOL authorizing;
 @property (nonatomic, assign) BOOL hasSession;
 @property (nonatomic, assign) BOOL needsPublish;
 @property (nonatomic, assign) BOOL publishing;

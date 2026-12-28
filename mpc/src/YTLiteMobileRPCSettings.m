@@ -96,6 +96,7 @@ static UIViewController *YPMCWindowRootController(void) {
         [self showTitle:@"Discord 未設定" message:@"このビルドには Discord Application ID が含まれていません。"];
         return;
     }
+    if (client.isAuthorizing) return; // Ignore repeated taps while Discord's sheet is open.
     [client authorizeWithCompletion:^(NSString *error) {
         [self refreshStatus];
         if (error) [self showTitle:@"Discord と連携できません" message:error];
@@ -168,8 +169,10 @@ static UIViewController *YPMCWindowRootController(void) {
         UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
         cell.textLabel.text = @"Discord と連携";
         cell.detailTextLabel.text = @"Discord アプリまたはブラウザで認可します（初回のみ）";
-        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        MPCDiscordClient *client = YPMobileDiscordClient();
+        BOOL busy = client.isAuthorizing;
+        cell.selectionStyle = busy ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleDefault;
+        cell.accessoryType = busy ? UITableViewCellAccessoryNone : UITableViewCellAccessoryDisclosureIndicator;
         return cell;
     }
     UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleDefault];

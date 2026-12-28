@@ -16,6 +16,8 @@ typedef void (^MPCAuthorizeCompletion)(NSString * _Nullable error);
 + (nullable instancetype)sharedClientForScheme:(NSString *)applicationScheme;
 
 @property (nonatomic, copy, readonly) NSString *status;
+/// YES while Discord's authorization UI or token exchange is in progress.
+@property (nonatomic, readonly, getter=isAuthorizing) BOOL authorizing;
 /// Main-thread notification when status changes or sign-out completes.
 @property (nonatomic, copy, nullable) void (^statusChanged)(void);
 
