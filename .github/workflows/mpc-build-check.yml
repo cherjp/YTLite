@@ -51,10 +51,8 @@ jobs:
           base='https://raw.githubusercontent.com/wizeshi/wisp/main/packages/wisp_discord_sdk/native/ios/discord_partner_sdk.xcframework/ios-arm64/discord_partner_sdk.framework'
           fw="$THEOS/vendor/discord/discord_partner_sdk.framework"
           mkdir -p "$fw/Headers" "$fw/Modules"
-          curl -fL "$base/Info.plist" -o "$fw/Info.plist"
-          curl -fL "$base/Modules/module.modulemap" -o "$fw/Modules/module.modulemap"
-          for h in cdiscord.h discordpp.h discord_partner_sdk.h; do curl -fL "$base/Headers/$h" -o "$fw/Headers/$h"; done
-          curl -fL 'https://media.githubusercontent.com/media/wizeshi/wisp/main/packages/wisp_discord_sdk/native/ios/discord_partner_sdk.xcframework/ios-arm64/discord_partner_sdk.framework/discord_partner_sdk' -o "$fw/discord_partner_sdk"
+          for h in cdiscord.h discordpp.h discord_partner_sdk.h; do curl -fL --retry 5 --retry-delay 3 --retry-all-errors "$base/Headers/$h" -o "$fw/Headers/$h"; done
+          curl -fL --retry 5 --retry-delay 3 --retry-all-errors 'https://media.githubusercontent.com/media/wizeshi/wisp/main/packages/wisp_discord_sdk/native/ios/discord_partner_sdk.xcframework/ios-arm64/discord_partner_sdk.framework/discord_partner_sdk' -o "$fw/discord_partner_sdk"
           test "$(stat -c%s "$fw/discord_partner_sdk")" -gt 1000000
       - name: Configure and build
         env:
