@@ -21,6 +21,7 @@ else
   }
   # shellcheck disable=SC2046
   clang -fno-objc-arc -fobjc-runtime=gcc -fblocks -I"$ROOT/include" \
+    -I"$(gcc -print-file-name=include)" \
     -Wno-deprecated-declarations $(gnustep-config --objc-flags) \
     "$ROOT/tests/core_tests.m" \
     "$ROOT/src/MPCUpdateParser.m" \
