@@ -60,6 +60,6 @@ jobs:
         run: |
           python3 mpc/scripts/configure-discord.py --root mpc --app-id 123456789012345678
           cd mpc
-          make clean package DEBUG=0 FINALPACKAGE=1 DISCORD_SDK_DIR="$THEOS/vendor/discord"
+          make clean package DEBUG=0 FINALPACKAGE=1 messages=yes DISCORD_SDK_DIR="$THEOS/vendor/discord"
           find packages -name '*.deb' -exec ls -l {} \;
 # trigger build check

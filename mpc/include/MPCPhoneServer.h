@@ -19,7 +19,7 @@ FOUNDATION_EXPORT MPCParseKind MPCParseRequest(NSData *request, NSDictionary *_N
 /// Returns YES only when the update was accepted by an active Discord session.
 typedef BOOL (^MPCUpdateSink)(MPCMediaUpdate *update);
 /// Returns the JSON object exposed by GET /health. Never include credentials here.
-typedef NSDictionary<NSString *, id> * (^MPCHealthProvider)(void);
+typedef NSDictionary<NSString *, id> * _Nullable (^MPCHealthProvider)(void);
 
 /// Loopback-only HTTP endpoint (127.0.0.1:3000) compatible with YTPlus Discord RPC.
 /// Network work never invokes the Discord SDK; sinks run on the main queue.
