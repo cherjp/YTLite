@@ -63,3 +63,4 @@ jobs:
           cd mpc
           make clean package DEBUG=0 FINALPACKAGE=1 DISCORD_SDK_DIR="$THEOS/vendor/discord"
           find packages -name '*.deb' -exec ls -l {} \;
+# trigger build check
