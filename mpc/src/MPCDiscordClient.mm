@@ -356,11 +356,13 @@ static NSString *MPCPercentEncode(NSString *value) {
     std::string codeText = MPCC(code);
     std::string verifierText = MPCC(verifier);
     std::string redirectText = MPCC(redirect);
-    MPCOnMain(^{
-        if (!self.authorizing) self.authorizing = YES;
-        std::shared_ptr<discordpp::Client> discord = self->_discord;
-        uint64_t app = self->_appID;
-        __weak MPCDiscordClient *weak = self;
+    if (!self.authorizing) self.authorizing = YES;
+    std::shared_ptr<discordpp::Client> discord = self->_discord;
+    uint64_t app = self->_appID;
+    __weak MPCDiscordClient *weak = self;
+    // Run the token exchange off the main thread; the Discord SDK may block
+    // while it talks to the token endpoint.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         discord->GetToken(app, codeText, verifierText, redirectText,
             [weak, discord](discordpp::ClientResult tokenResult, std::string access,
                             std::string refresh, discordpp::AuthorizationTokenType type,

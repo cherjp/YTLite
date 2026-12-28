@@ -81,6 +81,7 @@ static void MPCMirrorCurrentPresence(void) {
 
 void YPMCMobileRPCSetEnabled(BOOL enabled) {
     [NSUserDefaults.standardUserDefaults setBool:enabled forKey:kMPCMobileEnabled];
+    [NSUserDefaults.standardUserDefaults synchronize];
     MPCDiscordClient *client = MPCClient();
     if (!enabled) {
         if (client.isReady) [client clearPresence];
