@@ -100,6 +100,31 @@ void YPMCMobileRPCSetEnabled(BOOL enabled) {
     MPCLogMessage(@"SetEnabled: end");
 }
 
+// YTLite's own HTTP updates can stop when the player switches directly from one
+// video to another (closing the player first makes it work again). Mirror the
+// current RPCMedia on a timer so the Discord presence always follows the player.
+static void MPCStartMirrorTimer(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSTimer *timer = [NSTimer timerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
+            if (!MPCMobileIsEnabled()) return;
+            MPCDiscordClient *client = MPCClient();
+            if (!client.isReady) return;
+            id media = MPCObjectProperty(MPCLegacyRPC(), @"media");
+            if (!media) return;
+            MPCMediaUpdate *update = MPCMediaFromLegacy(media);
+            if (!update) return;
+            static NSString *lastVideoID;
+            if (![lastVideoID isEqualToString:update.videoID]) {
+                lastVideoID = [update.videoID copy];
+                MPCLogMessage([NSString stringWithFormat:@"mirror: video=%@ title=%@", update.videoID, update.title]);
+            }
+            MPCPublishUpdate(update, NO);
+        }];
+        [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+    });
+}
+
 static void MPCStartLocalServer(void) {
     static MPCPhoneServer *server;
     static dispatch_once_t onceToken;
@@ -332,6 +357,7 @@ static BOOL MPCHandleIncomingURL(NSURL *url) {
     MPCConfigureExistingRPC();
     MPCInstallRPCRedirect(rpc);
     MPCStartLocalServer();
+    MPCStartMirrorTimer();
     // Always restore the Discord session so the link status is correct after a
     // relaunch, even when the "show on Discord" switch is still off.
     (void)[MPCClient() restoreSession];
