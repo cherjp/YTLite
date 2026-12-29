@@ -280,6 +280,12 @@ jobs:
         if: ${{ inputs.enable_ytweaks }}
         run: git clone --quiet --depth=1 https://github.com/fosterbarnes/YTweaks.git
 
+      - name: Patch YTweaks @available checks for Linux toolchain
+        if: ${{ inputs.enable_ytweaks }}
+        run: |
+          sed -i 's/if (@available(iOS 13\.4, \*)) //g' YTweaks/Settings.x
+          grep -n "preferredDatePickerStyle" YTweaks/Settings.x
+
       - name: Clone Gonerino
         if: ${{ inputs.enable_gonerino }}
         run: git clone --quiet --depth=1 https://github.com/castdrian/Gonerino.git
