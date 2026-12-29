@@ -339,7 +339,8 @@ jobs:
       - name: Patch YouShare @available checks for Linux toolchain
         if: ${{ inputs.enable_ys }}
         run: |
-          sed -i 's/if (@available(iOS 13.0, \*)) //g' YouShare/Tweak.x
+          sed -i 's/if (@available(iOS 13.0, \*)) /if (1) /g' YouShare/Tweak.x
+          sed -i 's/iphone:clang:latest:11.0/iphone:clang:16.5:13.0/' YouShare/Makefile
 
       - name: Clone YouLoop
         if: ${{ inputs.enable_youloop }}
