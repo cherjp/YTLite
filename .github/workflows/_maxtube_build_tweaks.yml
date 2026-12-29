@@ -284,7 +284,9 @@ jobs:
         if: ${{ inputs.enable_ytweaks }}
         run: |
           sed -i 's/if (@available(iOS 13\.4, \*)) //g' YTweaks/Settings.x
+          sed -i 's/iphone:clang:latest:11.0/iphone:clang:16.5:13.4/' YTweaks/Makefile
           grep -n "preferredDatePickerStyle" YTweaks/Settings.x
+          grep -n '^TARGET' YTweaks/Makefile
 
       - name: Clone Gonerino
         if: ${{ inputs.enable_gonerino }}
