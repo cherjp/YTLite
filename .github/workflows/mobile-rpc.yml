@@ -25,6 +25,11 @@ on:
         required: false
         default: ""
         type: string
+      skip_ytlite_deb:
+        description: "Base IPA already contains YTPlus/MaxTube (do not inject ytplus.deb)"
+        required: false
+        default: false
+        type: boolean
       display_name:
         description: "Installed app display name"
         required: true
@@ -105,6 +110,7 @@ jobs:
           key: theos_linux_9bc7340_test-210562a
 
       - name: Download YTLite
+        if: ${{ !inputs.skip_ytlite_deb }}
         shell: bash
         env:
           VERSION: ${{ inputs.ytlite_version }}
@@ -202,13 +208,16 @@ jobs:
         env:
           DISPLAY_NAME: ${{ inputs.display_name }}
           BUNDLE_ID: ${{ inputs.bundle_id }}
+          SKIP_YTLITE: ${{ inputs.skip_ytlite_deb }}
         run: |
           mo_deb="$(find mpc/packages -maxdepth 1 -name '*.deb' -type f | head -n 1)"
           if [ -z "$mo_deb" ]; then
             echo "::error::Mobile Discord RPC deb was not built."
             exit 1
           fi
-          cyan -i youtube.ipa -o YouTubePlus_MobileRPC_injected.ipa -uwef ytplus.deb "$mo_deb" OpenYouTubeSafariExtension.appex -n "$DISPLAY_NAME" -b "$BUNDLE_ID"
+          extra=""
+          if [ "$SKIP_YTLITE" != "true" ]; then extra="ytplus.deb "; fi
+          cyan -i youtube.ipa -o YouTubePlus_MobileRPC_injected.ipa -uwef ${extra}"$mo_deb" OpenYouTubeSafariExtension.appex -n "$DISPLAY_NAME" -b "$BUNDLE_ID"
           test -s YouTubePlus_MobileRPC_injected.ipa
 
       - name: Embed Discord SDK and add OAuth URL scheme
