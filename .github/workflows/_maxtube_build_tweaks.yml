@@ -336,6 +336,11 @@ jobs:
         if: ${{ inputs.enable_ys }}
         run: git clone --quiet --depth=1 https://github.com/Tonwalter888/YouShare.git
 
+      - name: Patch YouShare @available checks for Linux toolchain
+        if: ${{ inputs.enable_ys }}
+        run: |
+          sed -i 's/if (@available(iOS 13.0, \*)) //g' YouShare/Tweak.x
+
       - name: Clone YouLoop
         if: ${{ inputs.enable_youloop }}
         run: git clone --quiet --depth=1 https://github.com/bhackel/YouLoop.git
