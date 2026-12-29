@@ -261,6 +261,21 @@ jobs:
         if: ${{ inputs.enable_demc }}
         run: git clone --quiet --depth=1 https://github.com/therealFoxster/DontEatMyContent.git
 
+      - name: Patch DontEatMyContent duplicate symbol for Linux toolchain
+        if: ${{ inputs.enable_demc }}
+        run: |
+          python3 - <<'PY'
+          h = 'DontEatMyContent/Tweak.h'
+          s = open(h).read()
+          s = s.replace('CGFloat constant;', 'extern CGFloat constant;')
+          open(h, 'w').write(s)
+          t = 'DontEatMyContent/Tweak.x'
+          s = open(t).read()
+          if 'CGFloat constant =' not in s:
+              s = s.replace('#import "Tweak.h"', '#import "Tweak.h"\n\nCGFloat constant = DEFAULT_CONSTANT;', 1)
+          open(t, 'w').write(s)
+          PY
+
       - name: Clone YTweaks
         if: ${{ inputs.enable_ytweaks }}
         run: git clone --quiet --depth=1 https://github.com/fosterbarnes/YTweaks.git
