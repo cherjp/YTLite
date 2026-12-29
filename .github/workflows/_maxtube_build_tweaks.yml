@@ -297,6 +297,7 @@ jobs:
         if: ${{ inputs.enable_gonerino }}
         run: |
           sed -i 's/iphone:clang:latest:14.0/iphone:clang:16.5:16.0/' Gonerino/Makefile
+          sed -i 's/$(TWEAK_NAME)_CFLAGS = -fobjc-arc/$(TWEAK_NAME)_CFLAGS = -fobjc-arc -Wno-deprecated-declarations/' Gonerino/Makefile
           find Gonerino/sources -type f \( -name '*.m' -o -name '*.x' -o -name '*.xm' \) -exec sed -i 's/if (@available(iOS [0-9.]*, \*)) //g' {} +
           grep -rn '@available' Gonerino/sources || true
       
@@ -312,6 +313,7 @@ jobs:
         if: ${{ inputs.enable_ytlcm }}
         run: |
           sed -i 's/iphone:clang:latest:15.0/iphone:clang:16.5:16.0/' YTLowContrastMode/Makefile
+          sed -i 's/LowContrastMode_CFLAGS = -fobjc-arc/LowContrastMode_CFLAGS = -fobjc-arc -Wno-deprecated-declarations/' YTLowContrastMode/Makefile
           sed -i 's/if (@available(iOS 16.0, \*)) //g' YTLowContrastMode/Tweak.xm
 
       - name: Clone YouGetCaption
