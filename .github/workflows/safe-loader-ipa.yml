@@ -89,8 +89,8 @@ jobs:
           export THEOS="$GITHUB_WORKSPACE/theos"
           test -x "$THEOS/toolchain/linux/iphone/bin/clang"
           "$THEOS/toolchain/linux/iphone/bin/clang" \
-            -arch arm64 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" \
-            -miphoneos-version-min=15.1 -fobjc-arc -dynamiclib \
+            -target arm64-apple-ios15.1 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" \
+            -fobjc-arc -dynamiclib \
             -install_name @rpath/MPTweakLoader.dylib \
             mpc/src/loader/MPTweakLoader.m -framework Foundation \
             -o MPTweakLoader.dylib
