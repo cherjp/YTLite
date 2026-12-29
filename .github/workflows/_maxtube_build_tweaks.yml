@@ -292,6 +292,13 @@ jobs:
       - name: Clone Gonerino
         if: ${{ inputs.enable_gonerino }}
         run: git clone --quiet --depth=1 https://github.com/castdrian/Gonerino.git
+
+      - name: Patch Gonerino @available checks for Linux toolchain
+        if: ${{ inputs.enable_gonerino }}
+        run: |
+          sed -i 's/iphone:clang:latest:14.0/iphone:clang:16.5:16.0/' Gonerino/Makefile
+          find Gonerino/sources -type f \( -name '*.m' -o -name '*.x' -o -name '*.xm' \) -exec sed -i 's/if (@available(iOS [0-9.]*, \*)) //g' {} +
+          grep -rn '@available' Gonerino/sources || true
       
       - name: Clone YouSpeed
         if: ${{ inputs.enable_youspeed }}
@@ -300,6 +307,12 @@ jobs:
       - name: Clone YTLowContrastMode
         if: ${{ inputs.enable_ytlcm }}
         run: git clone --quiet --depth=1 https://github.com/Mark02-2012/YTLowContrastMode.git
+
+      - name: Patch YTLowContrastMode @available checks for Linux toolchain
+        if: ${{ inputs.enable_ytlcm }}
+        run: |
+          sed -i 's/iphone:clang:latest:15.0/iphone:clang:16.5:16.0/' YTLowContrastMode/Makefile
+          sed -i 's/if (@available(iOS 16.0, \*)) //g' YTLowContrastMode/Tweak.xm
 
       - name: Clone YouGetCaption
         if: ${{ inputs.enable_YouGetCaption }}
