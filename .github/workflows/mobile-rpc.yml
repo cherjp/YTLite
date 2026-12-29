@@ -220,6 +220,33 @@ jobs:
           cyan -i youtube.ipa -o YouTubePlus_MobileRPC_injected.ipa -uwef ${extra}"$mo_deb" OpenYouTubeSafariExtension.appex -n "$DISPLAY_NAME" -b "$BUNDLE_ID"
           test -s YouTubePlus_MobileRPC_injected.ipa
 
+      - name: Patch YTLite login workaround
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import zipfile, shutil
+          src = 'YouTubePlus_MobileRPC_injected.ipa'
+          dst = 'YouTubePlus_MobileRPC_injected_patched.ipa'
+          target = 'Payload/YouTube.app/Frameworks/YTLite.dylib'
+          with zipfile.ZipFile(src) as zin:
+              names = zin.namelist()
+              assert target in names, 'YTLite.dylib was not found in the injected IPA'
+              with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as zout:
+                  for item in zin.infolist():
+                      data = zin.read(item.filename)
+                      if item.filename == target:
+                          b = bytearray(data)
+                          if b[0xce9c8:0xce9cc] == bytes.fromhex('ff4302d1'):
+                              b[0xce9c8:0xce9cc] = bytes.fromhex('c0035fd6')
+                              print('patched YTLite login workaround at 0xce9c8')
+                          else:
+                              print('YTLite bytes at 0xce9c8:', b[0xce9c8:0xce9cc].hex(), '(left unchanged)')
+                          data = bytes(b)
+                      zout.writestr(item, data)
+          shutil.move(dst, src)
+          PY
+          unzip -tq YouTubePlus_MobileRPC_injected.ipa >/dev/null
+
       - name: Embed Discord SDK and add OAuth URL scheme
         shell: bash
         env:
