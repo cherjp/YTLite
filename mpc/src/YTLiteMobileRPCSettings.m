@@ -137,6 +137,10 @@ static UIViewController *YPMCWindowRootController(void) {
 }
 
 - (void)editTextWithTitle:(NSString *)title initial:(NSString *)initial placeholder:(NSString *)placeholder key:(NSString *)key {
+    [self editTextWithTitle:title initial:initial placeholder:placeholder key:key allowEmpty:NO];
+}
+
+- (void)editTextWithTitle:(NSString *)title initial:(NSString *)initial placeholder:(NSString *)placeholder key:(NSString *)key allowEmpty:(BOOL)allowEmpty {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:nil preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
         tf.text = initial;
@@ -147,7 +151,7 @@ static UIViewController *YPMCWindowRootController(void) {
     [alert addAction:[UIAlertAction actionWithTitle:@"キャンセル" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         NSString *text = alert.textFields.firstObject.text ?: @"";
-        if (text.length) [NSUserDefaults.standardUserDefaults setObject:text forKey:key];
+        if (text.length || allowEmpty) [NSUserDefaults.standardUserDefaults setObject:text forKey:key];
         else [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
         MPCRepublishMobileRPCPresence();
         dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf.tableView reloadData]; });
@@ -214,7 +218,7 @@ static UIViewController *YPMCWindowRootController(void) {
     switch (section) {
         case 0: return 2;
         case 1: return 2;
-        case 2: return 6;
+        case 2: return 7;
         default: return 3;
     }
 }
@@ -239,7 +243,7 @@ static UIViewController *YPMCWindowRootController(void) {
         case 1:
             return @"初回のみ Safari で Discord の認可を行います。トークンはこのアプリの Keychain にのみ保存されます。";
         case 2:
-            return @"ステータスの種類で「プレイ中(Playing)・視聴中(Watching)・再生中(Listening)」を切り替えられます（表示文字は Discord の言語設定に依存）。シークバーは Listening で出ます。使える記号: {title}, {channel}, {video_id}, {video_url}, {channel_url}, {current_time}, {total_time}, {remaining_time}, {time}";
+            return @"カードの表示は上から Details(1行目)・State(2行目)・Large Image Text(3行目) です。3行目を空欄で保存すると非表示にできます。使える記号: {title}, {channel}, {video_url}, {channel_url}, {current_time}, {total_time}, {time}";
         case 3:
         case 4:
             return @"Discord のボタンは最大2個まで表示されます。URL は {video_url}（動画）・{channel_url}（チャンネル）・任意の https:// URL（プレースホルダー併用可）を指定できます。";
@@ -314,6 +318,17 @@ static UIViewController *YPMCWindowRootController(void) {
         }
         if (indexPath.row == 2) {
             UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
+            cell.textLabel.text = @"3行目（Large Image Text）";
+            id lt = [d objectForKey:@"mpcLargeTextTemplate"];
+            if (!lt) cell.detailTextLabel.text = @"{title}（初期値：タイトルと同じ）";
+            else if ([(NSString *)lt length] == 0) cell.detailTextLabel.text = @"（空欄のため3行目は非表示）";
+            else cell.detailTextLabel.text = lt;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            return cell;
+        }
+        if (indexPath.row == 2) {
+            UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
             cell.textLabel.text = @"ステータスの種類";
             NSString *t = [d stringForKey:@"mpcActivityType"];
             if (!t) t = YPMCReadBool(@"mpcSeekBarEnabled", YES) ? @"listening" : @"watching";
@@ -324,14 +339,14 @@ static UIViewController *YPMCWindowRootController(void) {
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             return cell;
         }
-        if (indexPath.row == 3) {
+        if (indexPath.row == 4) {
             UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleDefault];
             cell.textLabel.text = @"シークバーを表示";
             self.seekBarSwitch.on = YPMCReadBool(@"mpcSeekBarEnabled", YES);
             cell.accessoryView = self.seekBarSwitch;
             return cell;
         }
-        if (indexPath.row == 4) {
+        if (indexPath.row == 5) {
             UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
             cell.textLabel.text = @"ステータス欄の表示テキスト";
             NSString *sm = [d stringForKey:@"mpcStatusDisplay"] ?: @"name";
@@ -343,7 +358,7 @@ static UIViewController *YPMCWindowRootController(void) {
             return cell;
         }
         UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleDefault];
-        cell.textLabel.text = @"Details / State をデフォルトに戻す";
+        cell.textLabel.text = @"テンプレートをデフォルトに戻す";
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
         cell.textLabel.textColor = UIColor.systemBlueColor;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -393,6 +408,10 @@ static UIViewController *YPMCWindowRootController(void) {
             NSString *cur = [NSUserDefaults.standardUserDefaults stringForKey:@"mpcStateTemplate"] ?: @"{channel}";
             [self editTextWithTitle:@"State のテンプレート" initial:cur placeholder:@"{channel}" key:@"mpcStateTemplate"];
         } else if (indexPath.row == 2) {
+            id cur = [NSUserDefaults.standardUserDefaults objectForKey:@"mpcLargeTextTemplate"];
+            NSString *initial = cur ? (NSString *)cur : @"{title}";
+            [self editTextWithTitle:@"3行目（Large Image Text）" initial:initial placeholder:@"空欄にすると3行目を非表示" key:@"mpcLargeTextTemplate" allowEmpty:YES];
+        } else if (indexPath.row == 3) {
             UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"ステータスの種類" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
             __weak typeof(self) weakSelf = self;
             NSArray *types = @[@"playing", @"watching", @"listening"];
@@ -409,7 +428,7 @@ static UIViewController *YPMCWindowRootController(void) {
             sheet.popoverPresentationController.sourceView = self.view;
             sheet.popoverPresentationController.sourceRect = self.view.bounds;
             [self presentViewController:sheet animated:YES completion:nil];
-        } else if (indexPath.row == 4) {
+        } else if (indexPath.row == 5) {
             UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"ステータス欄の表示テキスト" message:@"メンバー一覧のステータスに表示される1行目を選びます" preferredStyle:UIAlertControllerStyleActionSheet];
             __weak typeof(self) weakSelf = self;
             NSArray *modes = @[@"name", @"details", @"state"];
@@ -426,10 +445,11 @@ static UIViewController *YPMCWindowRootController(void) {
             sheet.popoverPresentationController.sourceView = self.view;
             sheet.popoverPresentationController.sourceRect = self.view.bounds;
             [self presentViewController:sheet animated:YES completion:nil];
-        } else if (indexPath.row == 5) {
+        } else if (indexPath.row == 6) {
             NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
             [d removeObjectForKey:@"mpcDetailsTemplate"];
             [d removeObjectForKey:@"mpcStateTemplate"];
+            [d removeObjectForKey:@"mpcLargeTextTemplate"];
             MPCRepublishMobileRPCPresence();
             dispatch_async(dispatch_get_main_queue(), ^{ [self.tableView reloadData]; });
         }

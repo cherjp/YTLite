@@ -105,6 +105,15 @@ int main(void) {
         MPCActivity *playingAct = MPCActivityFromUpdateWithConfig(update, 100000, 42500, typeCfg, nil);
         check(playingAct.activityType == 0, @"playing activityType maps to 0");
         check([playingAct.statusDisplayMode isEqualToString:@"details"], @"statusDisplayMode preserved");
+        check([playingAct.largeText isEqualToString:playingAct.details], @"default largeText stays equal to details");
+
+        NSMutableDictionary *ltCfg = [NSMutableDictionary dictionaryWithDictionary:cfg];
+        [ltCfg setObject:@"視聴中のチャンネル: {channel}" forKey:@"largeTextTemplate"];
+        MPCActivity *ltAct = MPCActivityFromUpdateWithConfig(update, 100000, 42500, ltCfg, nil);
+        check([ltAct.largeText isEqualToString:@"視聴中のチャンネル: Test channel"], @"custom largeText template");
+        [ltCfg setObject:@"" forKey:@"largeTextTemplate"];
+        MPCActivity *ltEmpty = MPCActivityFromUpdateWithConfig(update, 100000, 42500, ltCfg, nil);
+        check(ltEmpty.largeText == nil || ltEmpty.largeText.length == 0, @"empty largeText template hides 3rd line");
         check(custom.startTimestamp != nil && custom.endTimestamp != nil, @"seekbar timestamps set while playing");
         check(custom.buttons.count == 2, @"Discord buttons capped at 2");
         check([[custom.buttons.firstObject objectForKey:@"url"] isEqualToString:@"https://youtu.be/dQw4w9WgXcQ"], @"expanded {video_url} in button");

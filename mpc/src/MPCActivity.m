@@ -128,10 +128,12 @@ NSDictionary<NSString *, id> *MPCActivityConfigFromDefaults(void) {
     NSString *b2URL = [defaults objectForKey:@"mpcButton2URL"] ?: @"{channel_url}";
     NSString *actType = [defaults objectForKey:@"mpcActivityType"] ?: (seek ? @"listening" : @"watching");
     NSString *statusMode = [defaults objectForKey:@"mpcStatusDisplay"] ?: @"name";
+    NSString *largeTextTemplate = [defaults objectForKey:@"mpcLargeTextTemplate"] ?: @"{title}";
 
     return @{
         @"detailsTemplate": details,
         @"stateTemplate": state,
+        @"largeTextTemplate": largeTextTemplate,
         @"seekBar": @(seek),
         @"activityType": actType,
         @"statusDisplayMode": statusMode,
@@ -173,7 +175,14 @@ MPCActivity *MPCActivityFromUpdateWithConfig(MPCMediaUpdate *update, int64_t now
     activity.state = state.length >= 2 ? state : nil;
 
     activity.largeImage = update.thumbnailURL.length ? update.thumbnailURL : @"youtube_logo";
-    activity.largeText = activity.details;
+    if (custom && [config objectForKey:@"largeTextTemplate"] != nil) {
+        NSString *ltFmt = [config objectForKey:@"largeTextTemplate"];
+        NSString *lt = MPCLimitBytes(MPCExpandTemplate(ltFmt, update, channelURL), 128);
+        lt = [lt stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        activity.largeText = lt.length > 0 ? lt : nil;
+    } else {
+        activity.largeText = activity.details;
+    }
     activity.smallImage = update.playing ? @"play" : @"pause";
     activity.smallText = update.playing ? @"Playing" : @"Paused";
     activity.useListeningType = custom ? useSeekBar : NO;
