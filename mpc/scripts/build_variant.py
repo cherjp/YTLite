@@ -45,8 +45,9 @@ def patch_official_license_check(src_path, dst_path):
 
 def resolve_ytplus_binary(use_cracked):
     if not use_cracked:
-        patched = os.path.join(WORKSPACE, "YTLite_official_patched.dylib")
-        return patch_official_license_check(os.path.join(WORKSPACE, "YTLite_official.dylib"), patched), True
+        # Keep the smooth official binary untouched; activation is done at runtime
+        # by the separate YTAccessPatch.dylib.
+        return os.path.join(WORKSPACE, "YTLite_official.dylib"), True
 
     dest = os.path.join(WORKSPACE, "YTLite_cracked.dylib")
     req = urllib.request.Request(CRACKED_ASSET_URL, headers={"User-Agent": "curl/8"})
@@ -74,6 +75,7 @@ def run_repack():
         "--replace-dylib", f"YTLite.dylib={yt_dlib}",
         "--replace-dylib", f"YTLiteMobileRPC.dylib={WORKSPACE}/YTLiteMobileRPC_new.dylib",
         "--replace-dylib", f"VolumeBoostYT.dylib={WORKSPACE}/VolumeBoostYT_new.dylib",
+        "--replace-dylib", f"YTAccessPatch.dylib={WORKSPACE}/YTAccessPatch.dylib",
         "--output", OUT_NAME,
         "--display-name", os.environ.get("DISPLAY_NAME", "YouTube"),
         "--bundle-id", os.environ.get("BUNDLE_ID", "com.google.ios.youtube"),
@@ -89,7 +91,7 @@ def run_repack():
         for ex in excludes:
             cmd += ["--remove-dylib", ex]
     else:
-        for keep in ("YTLite.dylib", "YTLiteMobileRPC.dylib", "VolumeBoostYT.dylib"):
+        for keep in ("YTLite.dylib", "YTLiteMobileRPC.dylib", "VolumeBoostYT.dylib", "YTAccessPatch.dylib"):
             cmd += ["--keep-only-dylib", keep]
 
     subprocess.run(cmd, check=True)
@@ -106,6 +108,7 @@ def verify_bundle(include_all, yt_dlib):
             "Payload/YouTube.app/Frameworks/YTLite.dylib",
             "Payload/YouTube.app/Frameworks/YTLiteMobileRPC.dylib",
             "Payload/YouTube.app/Frameworks/VolumeBoostYT.dylib",
+            "Payload/YouTube.app/Frameworks/YTAccessPatch.dylib",
             "Payload/YouTube.app/Frameworks/discord_partner_sdk.framework/discord_partner_sdk",
             "Payload/YouTube.app/Frameworks/CydiaSubstrate.framework/CydiaSubstrate",
         ]:
@@ -134,6 +137,7 @@ def verify_bundle(include_all, yt_dlib):
                 fw_prefix + "VolumeBoostYT.dylib",
                 fw_prefix + "YTLite.dylib",
                 fw_prefix + "YTLiteMobileRPC.dylib",
+                fw_prefix + "YTAccessPatch.dylib",
                 fw_prefix + "libswiftCompatibilitySpan.dylib",
             ])
             assert root_dylibs == allowed, f"unexpected Frameworks dylibs: {root_dylibs}"

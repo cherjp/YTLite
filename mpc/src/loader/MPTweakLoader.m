@@ -15,6 +15,7 @@ __attribute__((constructor)) static void mpc_load_plugins(void) {
         // - Shared helper tweaks load early so dependent tweaks find their classes.
         NSArray<NSString *> *priority = @[
             @"YTLite.dylib",
+            @"YTAccessPatch.dylib",
             @"YTLiteMobileRPC.dylib",
             @"YouGroupSettings.dylib",
             @"YTVideoOverlay.dylib",
