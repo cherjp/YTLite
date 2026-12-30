@@ -1,20 +1,20 @@
-name: Build safe MaxTube + Mobile RPC IPA (loader)
+name: Build YTKACE + VolumeBoostYT + Mobile RPC IPA
 
 on:
   workflow_dispatch:
     inputs:
-      base_ipa_url:
-        description: "Direct URL of the CLEAN, UNMODIFIED decrypted YouTube IPA"
+      ytkace_ipa_url:
+        description: "Official itzzace/ytkace IPA URL for YouTube 21.51.1"
         required: true
-        default: "https://files.catbox.moe/1t1uj8.ipa"
+        default: "https://github.com/itzzace/ytkace/releases/download/v1.3.2/YTKACE_1.3.2_YouTube_21.51.1.ipa"
         type: string
-      donor_ipa_url:
-        description: "IPA containing already-built MaxTube dylibs/bundles (only resources are read, never the executable)"
+      cydia_substrate_url:
+        description: "URL of CydiaSubstrate.framework.zip (runtime dependency of VolumeBoostYT)"
         required: true
-        default: "https://github.com/cherjp/YTLite/releases/download/mobile-rpc-18/YouTubePlus_MobileRPC.ipa"
+        default: "https://github.com/cherjp/YTLite/releases/download/ytkace-combo-2/CydiaSubstrate.framework.zip"
         type: string
       discord_sdk_url:
-        description: "Direct URL of the official Discord Social SDK zip archive"
+        description: "URL of Discord Social SDK zip archive"
         required: true
         default: "https://atm.rip/7b634c20dbfbc708f83b83c9a8661636.zip?download"
         type: string
@@ -24,37 +24,21 @@ on:
         default: "1586924003447144540"
         type: string
       release_tag:
-        description: "Release tag to publish the fixed IPA"
+        description: "Release tag to publish the combined IPA"
         required: true
-        default: "official-ytplus-test-1"
-        type: string
-      include_all_tweaks:
-        description: "false = YTPlus + VolumeBoostYT + MobileRPC only; true = restore all tweaks except Gonerino and YTUHD"
-        required: true
-        default: true
-        type: boolean
-      use_cracked_ytplus:
-        description: "true = use cracked YTPlus binary asset; false = use official YTPlus v6.0.3 from deb"
-        required: true
-        default: true
-        type: boolean
-      display_name:
-        description: "Installed app display name"
-        required: true
-        default: "YouTube"
-        type: string
-      bundle_id:
-        description: "Installed app Bundle ID"
-        required: true
-        default: "com.google.ios.youtube"
+        default: "ytkace-main-build"
         type: string
 
 permissions:
   contents: write
 
+concurrency:
+  group: ytkace-ipa-build
+  cancel-in-progress: true
+
 jobs:
   build:
-    name: Build updated tweaks and repack with single loader
+    name: Build and verify YTKACE combo IPA
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -103,26 +87,6 @@ jobs:
           cd ..
           rm -rf sdks
 
-      - name: Compile MPTweakLoader.dylib
-        shell: bash
-        run: |
-          export THEOS="$GITHUB_WORKSPACE/theos"
-          test -x "$THEOS/toolchain/linux/iphone/bin/clang"
-          "$THEOS/toolchain/linux/iphone/bin/clang" \
-            -target arm64-apple-ios15.1 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" \
-            -fobjc-arc -dynamiclib \
-            -install_name @rpath/MPTweakLoader.dylib \
-            mpc/src/loader/MPTweakLoader.m -framework Foundation \
-            -o MPTweakLoader.dylib
-          file MPTweakLoader.dylib
-          "$THEOS/toolchain/linux/iphone/bin/clang" \
-            -target arm64-apple-ios15.1 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" \
-            -fobjc-arc -dynamiclib \
-            -install_name @rpath/YTAdBlockLite.dylib \
-            mpc/adblock/YTAdBlockLite.m -framework Foundation \
-            -o YTAdBlockLite.dylib
-          file YTAdBlockLite.dylib
-
       - name: Download Discord Social SDK
         shell: bash
         env:
@@ -141,12 +105,13 @@ jobs:
             echo "::error::Device slice ios-arm64/discord_partner_sdk.framework was not found."
             exit 1
           fi
-          mkdir -p "$THEOS/vendor/discord"
-          rm -rf "$THEOS/vendor/discord/discord_partner_sdk.framework"
+          mkdir -p "$THEOS/vendor/discord" combo_frameworks
+          rm -rf "$THEOS/vendor/discord/discord_partner_sdk.framework" combo_frameworks/discord_partner_sdk.framework
           cp -R "$framework" "$THEOS/vendor/discord/discord_partner_sdk.framework"
-          test -f "$THEOS/vendor/discord/discord_partner_sdk.framework/discord_partner_sdk"
+          cp -R "$framework" combo_frameworks/discord_partner_sdk.framework
+          test -f combo_frameworks/discord_partner_sdk.framework/discord_partner_sdk
 
-      - name: Build updated Mobile Discord RPC tweak
+      - name: Build standalone Mobile Discord RPC tweak
         shell: bash
         run: |
           export THEOS="$GITHUB_WORKSPACE/theos"
@@ -177,39 +142,29 @@ jobs:
           cp "$VB_DYLIB" "$GITHUB_WORKSPACE/VolumeBoostYT_new.dylib"
           file "$GITHUB_WORKSPACE/VolumeBoostYT_new.dylib"
 
-      - name: Download clean base and donor IPA
+      - name: Download YTKACE base and CydiaSubstrate.framework
         shell: bash
         env:
-          BASE_URL: ${{ inputs.base_ipa_url }}
-          DONOR_URL: ${{ inputs.donor_ipa_url }}
+          YTKACE_URL: ${{ inputs.ytkace_ipa_url }}
+          CS_URL: ${{ inputs.cydia_substrate_url }}
         run: |
-          curl -fL --retry 3 --retry-delay 2 "$BASE_URL" -o base_clean.ipa
-          curl -fL --retry 3 --retry-delay 2 "$DONOR_URL" -o donor.ipa
-          python3 mpc/scripts/check_ipa_header.py base_clean.ipa
+          curl -fL --retry 3 --retry-delay 2 "$YTKACE_URL" -o ytkace_base.ipa
+          curl -fL --retry 3 --retry-delay 2 "$CS_URL" -o cydia_substrate.zip
+          unzip -q cydia_substrate.zip -d combo_frameworks
+          test -f combo_frameworks/CydiaSubstrate.framework/CydiaSubstrate
 
-      - name: Download official YTPlus v6.0.3 package
+      - name: Repack and verify combination IPA
         shell: bash
         run: |
-          curl -fL --retry 3 --retry-delay 2 https://github.com/dayanch96/YTLite/releases/download/v6.0.3/com.dvntm.ytlite_6.0.3_iphoneos-arm64.deb -o official_ytplus.deb
-          rm -rf official_deb_x && mkdir -p official_deb_x
-          ( cd official_deb_x && ar x "$GITHUB_WORKSPACE"/official_ytplus.deb && tar -xf data.tar.* )
-          YT_DYLIB="$(find official_deb_x -name 'YTLite.dylib' -print -quit)"
-          YT_BUNDLE="$(find official_deb_x -type d -name 'YTLite.bundle' -print -quit)"
-          test -n "$YT_DYLIB" && test -n "$YT_BUNDLE"
-          cp "$YT_DYLIB" "$GITHUB_WORKSPACE/YTLite_official.dylib"
-          cp -R "$YT_BUNDLE" "$GITHUB_WORKSPACE/YTLite_bundle"
-          ls -l "$GITHUB_WORKSPACE/YTLite_official.dylib"
-
-      - name: Repack and verify with single loader
-        shell: bash
-        env:
-          DISPLAY_NAME: ${{ inputs.display_name }}
-          BUNDLE_ID: ${{ inputs.bundle_id }}
-          INCLUDE_ALL_TWEAKS: ${{ inputs.include_all_tweaks }}
-          USE_CRACKED_YTPLUS: ${{ inputs.use_cracked_ytplus }}
-          EXTRA_EXCLUDE_DYLIBS:
-        run: |
-          python3 mpc/scripts/build_variant.py
+          python3 mpc/scripts/build_ytkace_combo.py \
+            --ytkace-ipa ytkace_base.ipa \
+            --mobile-rpc-dylib "$GITHUB_WORKSPACE/YTLiteMobileRPC_new.dylib" \
+            --volumeboost-dylib "$GITHUB_WORKSPACE/VolumeBoostYT_new.dylib" \
+            --frameworks-dir "$GITHUB_WORKSPACE/combo_frameworks" \
+            --discord-sdk-dir "$GITHUB_WORKSPACE/combo_frameworks" \
+            --discord-app-id "${{ inputs.discord_app_id }}" \
+            --output YTKACE_VolumeBoost_MobileRPC.ipa
+          python3 mpc/scripts/check_ipa_header.py YTKACE_VolumeBoost_MobileRPC.ipa
 
       - name: Publish release
         shell: bash
@@ -218,7 +173,7 @@ jobs:
           TAG: ${{ inputs.release_tag }}
         run: |
           gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "$TAG" YouTubePlus_MaxTube_MobileRPC_safe.ipa \
+          gh release create "$TAG" YTKACE_VolumeBoost_MobileRPC.ipa \
             --repo "$GITHUB_REPOSITORY" \
-            --title "YouTube Plus MaxTube + Mobile RPC (custom RPC & VolumeBoostYT fix)" \
-            --notes "Repacked from a clean unmodified base IPA (loader method, __text verified identical). MobileRPC adds custom Details/State templates, custom buttons (video/channel/custom URLs), and seekbar mode. VolumeBoostYT updated to v1.1.0 fixing swallowed right-edge touches/scrolls."
+            --title "YTKACE + VolumeBoostYT + Mobile Discord RPC" \
+            --notes "Built from main by the YTKACE combo workflow. Free, no-license YTKACE base (YouTube 21.51.1) + patched VolumeBoostYT v1.1.0 + standalone Mobile Discord RPC. __text verified byte-identical to official YTKACE; all @rpath dependencies verified present."
