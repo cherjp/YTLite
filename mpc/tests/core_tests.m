@@ -97,7 +97,7 @@ int main(void) {
         check([custom.details isEqualToString:@"再生中: A test video (0:42 / 3:33)"], @"custom details template");
         check([custom.state isEqualToString:@"ch: Test channel"], @"custom state template");
         check(custom.useListeningType, @"seekbar uses listening type");
-        check(custom.activityType == 3, @"default activityType when config has no activityType is watching");
+        check(custom.activityType == 2, @"missing activityType falls back to listening when seekbar enabled");
 
         NSMutableDictionary *typeCfg = [NSMutableDictionary dictionaryWithDictionary:cfg];
         [typeCfg setObject:@"playing" forKey:@"activityType"];
