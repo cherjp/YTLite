@@ -205,11 +205,6 @@ if __name__ == "__main__":
                    help="Omit Frameworks/<NAME> and matching .bundle/.framework from the donor")
     p.add_argument("--keep-only-dylib", action="append", default=[], metavar="NAME",
                    help="When set (repeatable), copy ONLY these Frameworks/*.dylib files from the donor")
-    args = p.parse_args()
-    replacements = {}
-    for spec in args.replace_dylib:
-        name, path = spec.split("=", 1)
-        replacements[name] = path
     p.add_argument("--replace-bundle", action="append", default=[], metavar="NAME=DIR",
                    help="Replace app-root bundle NAME with contents of directory DIR")
     args = p.parse_args()
