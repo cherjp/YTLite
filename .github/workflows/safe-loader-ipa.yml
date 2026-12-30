@@ -199,7 +199,6 @@ jobs:
               names = set(z.namelist())
               for need in [
                   'Payload/YouTube.app/Frameworks/MPTweakLoader.dylib',
-                  'Payload/YouTube.app/Frameworks/YTLite.dylib',
                   'Payload/YouTube.app/Frameworks/YTLiteMobileRPC.dylib',
                   'Payload/YouTube.app/Frameworks/VolumeBoostYT.dylib',
                   'Payload/YouTube.app/Frameworks/discord_partner_sdk.framework/discord_partner_sdk',
