@@ -193,48 +193,137 @@ static UIViewController *MPCFindActivePlayerVC(void) {
     return nil;
 }
 
+static id MPCNestedObj(id root, NSString *key, int depth) {
+    if (!root || depth <= 0) return nil;
+    SEL sel = NSSelectorFromString(key);
+    if ([root respondsToSelector:sel]) {
+        id v = ((id (*)(id, SEL))objc_msgSend)(root, sel);
+        if (v) return v;
+    }
+    // Search standard response wrappers like YTKACE's StreamResolver.
+    NSArray<NSString *> *wrappers = @[@"playerData", @"contentPlayerResponse", @"playerResponse", @"playbackData", @"video", @"shortsPlayerData"];
+    for (NSString *w in wrappers) {
+        SEL ws = NSSelectorFromString(w);
+        if ([root respondsToSelector:ws]) {
+            id child = ((id (*)(id, SEL))objc_msgSend)(root, ws);
+            if (child && child != root) {
+                SEL direct = NSSelectorFromString(key);
+                if ([child respondsToSelector:direct]) {
+                    id val = ((id (*)(id, SEL))objc_msgSend)(child, direct);
+                    if (val) return val;
+                }
+                if (depth > 1) {
+                    id deep = MPCNestedObj(child, key, depth - 1);
+                    if (deep) return deep;
+                }
+            }
+        }
+    }
+    return nil;
+}
+
+static id MPCRawFirstProp(id obj, NSArray<NSString *> *names) {
+    for (NSString *n in names) {
+        SEL sel = NSSelectorFromString(n);
+        if (obj && [obj respondsToSelector:sel]) {
+            id v = ((id (*)(id, SEL))objc_msgSend)(obj, sel);
+            if (v) return v;
+        }
+    }
+    return nil;
+}
+
+// Reads NSString directly, or unwraps protobuf/string wrappers (.text / .string / .simpleText).
+static NSString *MPCStringish(id v) {
+    if (!v) return nil;
+    if ([v isKindOfClass:NSString.class]) {
+        NSString *s = [(NSString *)v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        return s.length ? s : nil;
+    }
+    for (NSString *k in @[@"text", @"string", @"simpleText", @"content"]) {
+        SEL sel = NSSelectorFromString(k);
+        if ([v respondsToSelector:sel]) {
+            id sub = ((id (*)(id, SEL))objc_msgSend)(v, sel);
+            if ([sub isKindOfClass:NSString.class]) {
+                NSString *s = [(NSString *)sub stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if (s.length) return s;
+            }
+        }
+    }
+    return nil;
+}
+
+static double MPCSafeRate(id mediaPlayer) {
+    SEL sel = NSSelectorFromString(@"rate");
+    if (!mediaPlayer || ![mediaPlayer respondsToSelector:sel]) return -1.0;
+    return (double)((float (*)(id, SEL))objc_msgSend)(mediaPlayer, sel);
+}
+
 static MPCMediaUpdate *MPCReadStandaloneUpdate(void) {
     UIViewController *pvc = MPCFindActivePlayerVC();
     if (!pvc) return nil;
+
     BOOL adFound = NO;
     BOOL isAd = MPCReadBoolProp(pvc, @"isPlayingAd", &adFound);
     if (adFound && isAd) return nil;
 
     NSString *vid = MPCReadPropString(pvc, @"contentVideoID") ?: MPCReadPropString(pvc, @"currentVideoID");
-    id av = MPCObjectProperty(pvc, @"activeVideo");
-    id sv = MPCObjectProperty(av, @"singleVideo") ?: MPCObjectProperty(av, @"videoData");
-    id mlv = MPCObjectProperty(sv, @"video");
-    id vd = MPCObjectProperty(mlv, @"videoDetails");
-    if (!vd) vd = MPCObjectProperty(MPCObjectProperty(MPCObjectProperty(pvc, @"playbackData"), @"playerResponse"), @"videoDetails");
+    id av = MPCObjectProperty(pvc, @"activeVideo") ?: MPCObjectProperty(pvc, @"contentVideo");
 
-    if (vid.length == 0) vid = MPCReadPropString(sv, @"videoId") ?: MPCReadPropString(vd, @"videoId");
+    // Collect candidate player responses from YTPlayerViewController and activeVideo.
+    id prTop = MPCReadPropString(pvc, @"dummyStringForNil") ? nil : nil;
+    (void)prTop;
+    id playerResp = nil;
+    NSArray<NSString *> *prNames = @[@"contentPlayerResponse", @"playerResponse"];
+    for (NSString *pn in prNames) {
+        id v = MPCRawFirstProp(pvc, @[pn]);
+        if (v) { playerResp = v; break; }
+    }
+    if (!playerResp) {
+        id avPb = MPCObjectProperty(av, @"playbackData") ?: MPCObjectProperty(MPCObjectProperty(av, @"singleVideo"), @"playbackData");
+        playerResp = MPCObjectProperty(avPb, @"playerResponse") ?: avPb;
+    }
+
+    id details = MPCNestedObj(playerResp ?: pvc, @"videoDetails", 3);
+    if (!details) details = MPCNestedObj(MPCObjectProperty(av, @"singleVideo"), @"videoDetails", 3);
+
+    if (vid.length == 0) {
+        vid = MPCStringish(MPCRawFirstProp(details, @[@"videoId", @"videoID"]));
+        if (vid.length == 0) vid = MPCStringish(MPCRawFirstProp(playerResp, @[@"videoId", @"videoID"]));
+    }
     if (vid.length == 0) return nil;
 
     double cur = MPCReadDoubleProp(pvc, @"currentVideoMediaTime");
+    if (cur <= 0) cur = MPCReadDoubleProp(pvc, @"contentVideoMediaTime");
     double total = MPCReadDoubleProp(pvc, @"currentVideoTotalMediaTime");
-    if (total <= 0) total = MPCReadDoubleProp(sv, @"totalMediaTime");
+    if (total <= 0) total = MPCReadDoubleProp(MPCObjectProperty(av, @"singleVideo") ?: av, @"totalMediaTime");
 
-    NSString *title = MPCReadPropString(pvc, @"videoTitle")
-                   ?: MPCReadPropString(av, @"title")
-                   ?: MPCReadPropString(sv, @"title")
-                   ?: MPCReadPropString(mlv, @"title")
-                   ?: MPCReadPropString(vd, @"title");
+    NSString *title = MPCStringish(MPCRawFirstProp(details, @[@"title", @"videoTitle", @"headline"]))
+                   ?: MPCStringish(MPCRawFirstProp(playerResp, @[@"title", @"videoTitle"]));
+
+    NSString *author = MPCStringish(MPCRawFirstProp(details, @[@"author", @"channelTitle", @"ownerChannelName"]));
+
     if (title.length == 0) {
+        // Last-resort UI label lookup (titleLabel / channelLabel on video view or overlay).
+        id pv = MPCObjectProperty(pvc, @"playerView");
+        id vview = MPCObjectProperty(pv, @"videoView") ?: pv;
+        if (!title.length) title = MPCReadLabelText(vview, @"titleLabel");
+        if (!author.length) author = MPCReadLabelText(vview, @"channelLabel");
         id ov = MPCObjectProperty(pvc, @"activeVideoPlayerOverlay");
-        title = MPCReadPropString(ov, @"videoTitle") ?: MPCReadLabelText(ov, @"titleLabel");
+        if (!title.length) title = MPCReadLabelText(ov, @"titleLabel") ?: MPCReadPropString(ov, @"videoTitle");
     }
-    if (title.length == 0) return nil;
 
-    NSString *author = MPCReadPropString(sv, @"author")
-                   ?: MPCReadPropString(mlv, @"author")
-                   ?: MPCReadPropString(vd, @"author")
-                   ?: MPCReadPropString(vd, @"channelName")
-                   ?: MPCReadPropString(vd, @"channelTitle")
-                   ?: MPCReadPropString(pvc, @"channelName") ?: @"YouTube";
+    // Never drop presence solely because title is missing; Discord shows Details anyway.
+    if (title.length == 0) title = @"YouTube Video";
+    if (author.length == 0) author = @"YouTube";
 
-    BOOL foundState = NO;
-    BOOL playing = MPCReadBoolProp(pvc, @"isPlaying", &foundState);
-    if (!foundState) {
+    BOOL foundRate = NO;
+    id mp = MPCObjectProperty(av, @"mediaPlayer");
+    double rate = MPCSafeRate(mp);
+    BOOL playing;
+    if (rate >= 0.0) {
+        playing = rate > 0.01;
+    } else {
         static NSString *lastVid = nil;
         static double lastTime = -1;
         static BOOL inferredPlaying = YES;
@@ -243,7 +332,7 @@ static MPCMediaUpdate *MPCReadStandaloneUpdate(void) {
         if (![lastVid isEqualToString:vid]) {
             inferredPlaying = YES;
         } else if (now - lastWall >= 0.7) {
-            inferredPlaying = (lastTime >= 0 && cur > lastTime + 0.01 && cur < total - 0.2);
+            inferredPlaying = (lastTime >= 0 && cur > lastTime + 0.01 && (total <= 0 || cur < total - 0.2));
         }
         lastVid = [vid copy];
         lastTime = cur;
