@@ -23,23 +23,64 @@ CRACKED_EXPECTED_SIZE = 39239632
 
 
 def patch_official_license_check(src_path, dst_path):
-    """Patch the official YTPlus 6.0.3 license-warning function (0xd1fd8) to ret.
+    """Patch official YTPlus 6.0.3 access-state flag reads to report licensed.
 
-    Only 4 bytes of __text change; license prompts are suppressed while keeping
-    the smooth official binary untouched otherwise.
+    1. Ret out the 5-second warning block (0xd1fd8) so no nag alert is shown.
+    2. Replace all 7 readers of the shared access flag byte (global at 0x23a94b0,
+       loaded via `ldrb wN, [x8, #0x4b0]`) with `mov wN, #1`.
+    3. Replace the reader of its companion error flag (0x23a94b1) with `mov wN, #0`.
+    Only these exact 4-byte instruction slots change (32 bytes total).
     """
-    data = bytearray(open(src_path, "rb").read())
-    off = 0xD1FD8
-    expected = bytes.fromhex("ff4302d1")  # sub sp, sp, #0x90
-    ret_insn = bytes.fromhex("c0035fd6")  # ret
-    assert bytes(data[off:off + 4]) == expected, "unexpected bytes at license check offset"
-    data[off:off + 4] = ret_insn
+    import struct
+
     orig = open(src_path, "rb").read()
-    diffs = [i for i in range(len(orig)) if orig[i] != data[i]]
-    assert diffs and min(diffs) == off and max(diffs) == off + 3 and len(diffs) == 4, "patch exceeds 4-byte scope"
+    data = bytearray(orig)
+    slots = []  # (offset, new_4_bytes, kind)
+
+    # 1. Warning block prologue -> ret
+    warn_off = 0xD1FD8
+    assert data[warn_off:warn_off + 4] == bytes.fromhex("ff4302d1")
+    slots.append((warn_off, bytes.fromhex("c0035fd6"), "ret"))
+
+    # 2 & 3. Find ldrb loads of [xR, #0x4b0] / [xR, #0x4b1] preceded by adrp xR, #0x23a9000
+    text_words = struct.unpack("<%dI" % (0x17C0000 // 4), orig[:0x17C0000])
+    for idx in range(len(text_words) - 6):
+        w = text_words[idx]
+        if (w & 0x9F000000) != 0x90000000:
+            continue
+        imm = ((w >> 5) & 0x7FFFF) * 4 + ((w >> 29) & 3)
+        if imm & (1 << 20):
+            imm -= (1 << 21)
+        pg = (idx * 4 & ~0xFFF) + (imm << 12)
+        if pg != 0x23A9000:
+            continue
+        rd = w & 31
+        for k in range(1, 6):
+            w2 = text_words[idx + k]
+            if (w2 & 0xFFC00000) == 0x39400000 and ((w2 >> 5) & 31) == rd:
+                off_imm = (w2 >> 10) & 0xFFF
+                pos = (idx + k) * 4
+                reg = w2 & 31
+                if off_imm == 0x4B0:
+                    slots.append((pos, struct.pack("<I", 0x52800020 | reg), "on"))
+                elif off_imm == 0x4B1:
+                    slots.append((pos, struct.pack("<I", 0x52800000 | reg), "off"))
+                break
+
+    count_4b0 = sum(1 for _, _, kind in slots if kind == "on")
+    count_4b1 = sum(1 for _, _, kind in slots if kind == "off")
+    assert count_4b0 == 7 and count_4b1 == 1, f"unexpected patch site counts: {count_4b0}, {count_4b1}"
+
+    allowed = set()
+    for pos, new_bytes, _ in slots:
+        data[pos:pos + 4] = new_bytes
+        allowed.update(range(pos, pos + 4))
+
+    diffs = {i for i in range(len(orig)) if orig[i] != data[i]}
+    assert diffs.issubset(allowed), "patch modified bytes outside expected instruction slots"
     with open(dst_path, "wb") as f:
         f.write(data)
-    print(f"Applied 4-byte license-warning ret patch to {dst_path} (only bytes at 0x{off:#x} changed)")
+    print(f"Applied access-flag patch to {dst_path}: {len(diffs)} bytes changed across {len(slots)} instruction slots")
     return dst_path
 
 
