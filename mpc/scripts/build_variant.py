@@ -59,7 +59,13 @@ def run_repack():
     if use_official_bundle:
         cmd += ["--replace-bundle", f"YTLite.bundle={WORKSPACE}/YTLite_bundle"]
     if include_all:
-        cmd += ["--remove-dylib", "Gonerino.dylib", "--remove-dylib", "YTUHD.dylib"]
+        excludes = ["Gonerino.dylib", "YTUHD.dylib"]
+        for extra in os.environ.get("EXTRA_EXCLUDE_DYLIBS", "").split(","):
+            extra = extra.strip()
+            if extra and extra not in excludes:
+                excludes.append(extra if extra.endswith(".dylib") else extra + ".dylib")
+        for ex in excludes:
+            cmd += ["--remove-dylib", ex]
     else:
         for keep in ("YTLite.dylib", "YTLiteMobileRPC.dylib", "VolumeBoostYT.dylib"):
             cmd += ["--keep-only-dylib", keep]
@@ -90,7 +96,14 @@ def verify_bundle(include_all, yt_dlib):
             and "/" not in n[len(fw_prefix):]
         )
         if include_all:
-            for banned in ("Gonerino.dylib", "YTUHD.dylib"):
+            banned_list = ["Gonerino.dylib", "YTUHD.dylib"]
+            for extra in os.environ.get("EXTRA_EXCLUDE_DYLIBS", "").split(","):
+                extra = extra.strip()
+                if extra:
+                    nm = extra if extra.endswith(".dylib") else extra + ".dylib"
+                    if nm not in banned_list:
+                        banned_list.append(nm)
+            for banned in banned_list:
                 assert fw_prefix + banned not in root_dylibs, f"{banned} should be excluded"
             print(f"Full-tweak build (minus Gonerino/YTUHD): {len(root_dylibs)} root dylibs:", root_dylibs)
         else:
