@@ -93,7 +93,7 @@ def patch_main_executable(exe_data, dylib_rpath, executable_name_hint=""):
     return bytes(out)
 
 
-def repack(base_path, donor_path, loader_path, out_path, display_name=None, bundle_id=None, replace_dylibs=None):
+def repack(base_path, donor_path, loader_path, out_path, display_name=None, bundle_id=None, replace_dylibs=None, remove_dylibs=None):
     with zipfile.ZipFile(base_path) as zbase, zipfile.ZipFile(donor_path) as zdonor:
         b_app = find_app_root(zbase)
         d_app = find_app_root(zdonor)
@@ -122,6 +122,14 @@ def repack(base_path, donor_path, loader_path, out_path, display_name=None, bund
                 continue
             rel = name[len(d_app):]
             top = rel.split("/")[0]
+            skip = False
+            for rm in (remove_dylibs or []):
+                stem = rm[:-len(".dylib")] if rm.endswith(".dylib") else rm
+                if rel == f"Frameworks/{rm}" or rel.startswith(f"Frameworks/{stem}.bundle/") or rel.startswith(f"Frameworks/{stem}.framework/"):
+                    skip = True
+                    break
+            if skip:
+                continue
             keep = (
                 top == "Frameworks"
                 or top.endswith(".bundle")
@@ -174,9 +182,11 @@ if __name__ == "__main__":
     p.add_argument("--bundle-id")
     p.add_argument("--replace-dylib", action="append", default=[], metavar="NAME=PATH",
                    help="Replace Frameworks/<NAME> with the dylib at PATH (repeatable)")
+    p.add_argument("--remove-dylib", action="append", default=[], metavar="NAME",
+                   help="Omit Frameworks/<NAME> and matching .bundle/.framework from the donor")
     args = p.parse_args()
     replacements = {}
     for spec in args.replace_dylib:
         name, path = spec.split("=", 1)
         replacements[name] = path
-    repack(args.base, args.donor, args.loader, args.output, args.display_name, args.bundle_id, replacements)
+    repack(args.base, args.donor, args.loader, args.output, args.display_name, args.bundle_id, replacements, args.remove_dylib)
