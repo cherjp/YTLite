@@ -567,7 +567,7 @@ static NSString *MPCPercentEncode(NSString *value) {
     discordpp::Activity sdk{};
     discordpp::ActivityTypes type = discordpp::ActivityTypes::Watching;
     if (model.activityType == 0) type = discordpp::ActivityTypes::Playing;
-    else if (model.activityType == 2 || model.useListeningType) type = discordpp::ActivityTypes::Listening;
+    else if (model.activityType == 2) type = discordpp::ActivityTypes::Listening;
     sdk.SetType(type);
     if ([model.statusDisplayMode isEqualToString:@"details"]) sdk.SetStatusDisplayType(discordpp::StatusDisplayTypes::Details);
     else if ([model.statusDisplayMode isEqualToString:@"state"]) sdk.SetStatusDisplayType(discordpp::StatusDisplayTypes::State);
