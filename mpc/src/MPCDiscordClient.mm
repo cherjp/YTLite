@@ -602,18 +602,24 @@ static NSString *MPCPercentEncode(NSString *value) {
 
 - (BOOL)setPresence:(nullable MPCActivity *)activity {
     if (!NSThread.isMainThread || !self.isReady) return NO;
+    if (!activity) {
+        [self clearPresence];
+        return YES;
+    }
+    self.needsClear = NO;
     self.currentActivity = activity;
-    if (!activity) self.needsClear = YES;
-    else self.needsPublish = YES;
+    self.needsPublish = YES;
     [self publishNext];
     return YES;
 }
 
 - (void)publishNext {
     if (!self.isReady || self.publishing) return;
-    if (self.needsClear) {
+    // A concrete activity always supersedes any pending clear request so a late
+    // clear callback can never wipe a freshly published Rich Presence.
+    if (self.currentActivity && self.needsPublish) self.needsClear = NO;
+    if (self.needsClear && !self.currentActivity) {
         self.needsClear = NO;
-        self.needsPublish = NO;
         _discord->ClearRichPresence();
     }
     if (!self.needsPublish || !self.currentActivity) return;
@@ -645,8 +651,8 @@ static NSString *MPCPercentEncode(NSString *value) {
     if (!NSThread.isMainThread || !self.isReady) return;
     self.currentActivity = nil;
     self.needsPublish = NO;
-    self.needsClear = NO;
-    if (!self.publishing) _discord->ClearRichPresence();
+    self.needsClear = YES;
+    [self publishNext];
 }
 
 @end

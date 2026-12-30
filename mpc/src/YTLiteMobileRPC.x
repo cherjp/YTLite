@@ -389,16 +389,27 @@ static void MPCStartMirrorTimer(void) {
             if (!client.isReady) return;
             MPCMediaUpdate *update = MPCCurrentAnyUpdate();
             static BOOL hadPresence = NO;
-            if (!update) {
-                if (hadPresence) { MPCPublishUpdate(nil, NO); hadPresence = NO; }
-                return;
-            }
-            if (update.title.length == 0) return;
+            static NSTimeInterval firstNilSince = 0;
             static NSString *lastVideoID;
             static NSString *lastTitle;
             static BOOL lastPlaying;
             static NSTimeInterval lastPublish;
             NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+            if (!update || update.title.length == 0) {
+                // Debounce: never clear Discord presence for momentary misses during
+                // Shorts transitions or ad checks. Clear only after 20s continuously empty.
+                if (firstNilSince <= 0) firstNilSince = now;
+                if (hadPresence && now - firstNilSince >= 20.0) {
+                    MPCPublishUpdate(nil, NO);
+                    hadPresence = NO;
+                    firstNilSince = 0;
+                    lastVideoID = nil;
+                    lastTitle = nil;
+                    lastPublish = 0;
+                }
+                return;
+            }
+            firstNilSince = 0;
             BOOL changed = ![lastVideoID isEqualToString:update.videoID] ||
                            ![lastTitle isEqualToString:update.title] ||
                            lastPlaying != update.playing;
