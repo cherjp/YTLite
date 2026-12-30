@@ -151,27 +151,7 @@ jobs:
           git clone --quiet https://github.com/VasirakCalgux/VolumeBoostYT.git vb_src
           cd vb_src
           git checkout 28d510fca7ccbb8c393381c982cd0f9f92978e50
-          python3 - <<'PY'
-          s = open('Makefile').read()
-          s = s.replace('ARCHS = arm64 arm64e', 'ARCHS = arm64')
-          s = s.replace('TARGET := iphone:clang:latest:16.0', 'TARGET := iphone:clang:16.5:15.1')
-          s = s.replace('VolumeBoostYT_CFLAGS = -fobjc-arc', 'VolumeBoostYT_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-unused-lambda-capture')
-          s = '\n'.join(line for line in s.splitlines() if 'LOGOSFLAGS' not in line) + '\n'
-          open('Makefile', 'w').write(s)
-
-          t = open('Tweak.x').read()
-          old = '''- (BOOL)shouldBeRequiredToFailByGestureRecognizer:
-      (UIGestureRecognizer *)otherGestureRecognizer {
-    return [otherGestureRecognizer isKindOfClass:[UIPanGestureRecognizer class]] ||
-           [otherGestureRecognizer isKindOfClass:[UISwipeGestureRecognizer class]];
-  }'''
-          assert old in t, 'gesture method body not found'
-          t = t.replace(old, '''- (BOOL)shouldBeRequiredToFailByGestureRecognizer:
-      (UIGestureRecognizer *)otherGestureRecognizer {
-    return NO; // Never delay scroll views / right-side bars.
-  }''', 1)
-          open('Tweak.x', 'w').write(t)
-          PY
+          python3 "$OLDPWD/mpc/scripts/patch_volumeboost.py" "$PWD"
           make clean package DEBUG=0 FINALPACKAGE=1 ARCHS=arm64
           cd .. && rm -rf vb_deb_x && mkdir -p vb_deb_x
           cd vb_deb_x && ar x ../vb_src/packages/*.deb && tar -xf data.tar.*

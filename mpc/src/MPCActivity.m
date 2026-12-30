@@ -103,7 +103,7 @@ static NSString *MPCExpandTemplate(NSString *fmt, MPCMediaUpdate *update, NSStri
         @"{time}": [NSString stringWithFormat:@"%@ / %@", MPCFormatClock(cur), total > 0 ? MPCFormatClock(total) : @"--:--"],
     };
     for (NSString *key in pairs) {
-        out = [out stringByReplacingOccurrencesOfString:key withString:pairs[key]];
+        out = [out stringByReplacingOccurrencesOfString:key withString:[pairs objectForKey:key]];
     }
     return out;
 }
@@ -139,21 +139,21 @@ NSDictionary<NSString *, id> *MPCActivityConfigFromDefaults(void) {
 MPCActivity *MPCActivityFromUpdateWithConfig(MPCMediaUpdate *update, int64_t nowMilliseconds, int64_t positionMilliseconds, NSDictionary<NSString *, id> *config, NSString *channelURL) {
     if (update.stopped) return nil;
     MPCActivity *activity = [MPCActivity new];
-    BOOL useSeekBar = [config[@"seekBar"] boolValue];
+    BOOL useSeekBar = [[config objectForKey:@"seekBar"] boolValue];
     BOOL custom = (config != nil);
 
     NSString *details;
     NSString *state;
     if (custom) {
         NSString *title = update.title.length ? update.title : @"Unknown video";
-        NSString *detFmt = config[@"detailsTemplate"];
+        NSString *detFmt = [config objectForKey:@"detailsTemplate"];
         if (![detFmt isKindOfClass:NSString.class]) detFmt = @"{title}";
         details = MPCLimitBytes(MPCExpandTemplate(detFmt, update, channelURL), 128);
         if (details.length == 0) details = MPCLimitBytes(title, 128);
         details = [details stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (details.length == 0) details = @"Unknown video";
 
-        NSString *stFmt = config[@"stateTemplate"];
+        NSString *stFmt = [config objectForKey:@"stateTemplate"];
         if (![stFmt isKindOfClass:NSString.class]) stFmt = @"{channel}";
         state = MPCLimitBytes(MPCExpandTemplate(stFmt, update, channelURL), 128);
         state = [state stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -185,17 +185,17 @@ MPCActivity *MPCActivityFromUpdateWithConfig(MPCMediaUpdate *update, int64_t now
         }
     }
 
-    NSArray *configButtons = custom ? config[@"buttons"] : nil;
+    NSArray *configButtons = custom ? [config objectForKey:@"buttons"] : nil;
     if ([configButtons isKindOfClass:NSArray.class]) {
         NSMutableArray *outButtons = [NSMutableArray array];
         for (NSDictionary *btn in configButtons) {
             if (![btn isKindOfClass:NSDictionary.class]) continue;
-            if (![btn[@"enabled"] boolValue]) continue;
-            NSString *labelFmt = btn[@"label"];
+            if (![[btn objectForKey:@"enabled"] boolValue]) continue;
+            NSString *labelFmt = [btn objectForKey:@"label"];
             NSString *label = MPCLimitBytes(MPCExpandTemplate(labelFmt, update, channelURL), 32);
             label = [label stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             if (label.length == 0) label = @"Watch on YouTube";
-            NSString *urlFmt = btn[@"url"];
+            NSString *urlFmt = [btn objectForKey:@"url"];
             NSString *urlStr = MPCExpandTemplate(urlFmt, update, channelURL);
             if (!MPCSafeHTTPURL(urlStr, 512)) continue;
             [outButtons addObject:@{@"label": label, @"url": urlStr}];
