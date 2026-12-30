@@ -206,11 +206,11 @@ jobs:
                   'Payload/YouTube.app/Frameworks/CydiaSubstrate.framework/CydiaSubstrate',
               ]:
                   assert need in names, f'missing {need}'
-            for removed in [
-                'Payload/YouTube.app/Frameworks/Gonerino.dylib',
-                'Payload/YouTube.app/Frameworks/YTUHD.dylib',
-            ]:
-                assert removed not in names, f'should have been removed: {removed}'
+              for removed in [
+                  'Payload/YouTube.app/Frameworks/Gonerino.dylib',
+                  'Payload/YouTube.app/Frameworks/YTUHD.dylib',
+              ]:
+                  assert removed not in names, f'should have been removed: {removed}'
               info = plistlib.loads(z.read('Payload/YouTube.app/Info.plist'))
               schemes = [s for t in info.get('CFBundleURLTypes', []) for s in t.get('CFBundleURLSchemes', [])]
               assert 'discord-1586924003447144540' in schemes, schemes
