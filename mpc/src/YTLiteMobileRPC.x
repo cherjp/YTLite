@@ -67,8 +67,7 @@ static MPCMediaUpdate *MPCMediaFromLegacy(id media) {
 }
 
 static BOOL MPCMobileIsEnabled(void) {
-    id v = [NSUserDefaults.standardUserDefaults objectForKey:kMPCMobileEnabled];
-    return v ? [NSUserDefaults.standardUserDefaults boolForKey:kMPCMobileEnabled] : YES;
+    return [NSUserDefaults.standardUserDefaults boolForKey:kMPCMobileEnabled];
 }
 
 static id MPCTryValueForKey(id obj, NSString *key) {
@@ -129,140 +128,9 @@ static BOOL MPCPublishUpdate(MPCMediaUpdate *update, BOOL refresh) {
     return YES;
 }
 
-// -------------------------------------------------------------------------
-// Standalone playback reader (works without YTPlus / YTPDiscordRPC).
-// Reads from the active YTPlayerViewController hierarchy on the main thread.
-// -------------------------------------------------------------------------
-
-static id MPCReadPropString(id obj, NSString *selName) {
-    if (!obj) return nil;
-    SEL sel = NSSelectorFromString(selName);
-    if (![obj respondsToSelector:sel]) return nil;
-    id v = ((id (*)(id, SEL))objc_msgSend)(obj, sel);
-    if (![v isKindOfClass:NSString.class]) return nil;
-    NSString *str = [(NSString *)v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    return str.length > 0 ? str : nil;
-}
-
-static id MPCReadLabelText(id obj, NSString *labelProp) {
-    id lbl = MPCObjectProperty(obj, labelProp);
-    return MPCReadPropString(lbl, @"text");
-}
-
-static double MPCReadDoubleProp(id obj, NSString *selName) {
-    if (!obj) return 0;
-    SEL sel = NSSelectorFromString(selName);
-    if (![obj respondsToSelector:sel]) return 0;
-    return ((double (*)(id, SEL))objc_msgSend)(obj, sel);
-}
-
-static BOOL MPCReadBoolProp(id obj, NSString *selName, BOOL *found) {
-    if (!obj) return NO;
-    SEL sel = NSSelectorFromString(selName);
-    if (![obj respondsToSelector:sel]) return NO;
-    if (found) *found = YES;
-    return ((BOOL (*)(id, SEL))objc_msgSend)(obj, sel);
-}
-
-static UIViewController *MPCFindPlayerVCInTree(UIViewController *vc, NSUInteger depth) {
-    if (!vc || depth > 14) return nil;
-    Class cls = NSClassFromString(@"YTPlayerViewController");
-    if (cls && [vc isKindOfClass:cls]) return vc;
-    for (UIViewController *child in vc.childViewControllers) {
-        UIViewController *hit = MPCFindPlayerVCInTree(child, depth + 1);
-        if (hit) return hit;
-    }
-    if (vc.presentedViewController && vc.presentedViewController.presentingViewController == vc) {
-        UIViewController *hit = MPCFindPlayerVCInTree(vc.presentedViewController, depth + 1);
-        if (hit) return hit;
-    }
-    return nil;
-}
-
-static UIViewController *MPCFindActivePlayerVC(void) {
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (![scene isKindOfClass:UIWindowScene.class]) continue;
-        if (scene.activationState != UISceneActivationStateForegroundActive) continue;
-        for (UIWindow *win in ((UIWindowScene *)scene).windows) {
-            if (win.hidden || win.alpha <= 0.01) continue;
-            UIViewController *hit = MPCFindPlayerVCInTree(win.rootViewController, 0);
-            if (hit) return hit;
-        }
-    }
-    return nil;
-}
-
-static MPCMediaUpdate *MPCReadStandaloneUpdate(void) {
-    UIViewController *pvc = MPCFindActivePlayerVC();
-    if (!pvc) return nil;
-    BOOL adFound = NO;
-    BOOL isAd = MPCReadBoolProp(pvc, @"isPlayingAd", &adFound);
-    if (adFound && isAd) return nil;
-
-    NSString *vid = MPCReadPropString(pvc, @"contentVideoID") ?: MPCReadPropString(pvc, @"currentVideoID");
-    id av = MPCObjectProperty(pvc, @"activeVideo");
-    id sv = MPCObjectProperty(av, @"singleVideo") ?: MPCObjectProperty(av, @"videoData");
-    id mlv = MPCObjectProperty(sv, @"video");
-    id vd = MPCObjectProperty(mlv, @"videoDetails");
-    if (!vd) vd = MPCObjectProperty(MPCObjectProperty(MPCObjectProperty(pvc, @"playbackData"), @"playerResponse"), @"videoDetails");
-
-    if (vid.length == 0) vid = MPCReadPropString(sv, @"videoId") ?: MPCReadPropString(vd, @"videoId");
-    if (vid.length == 0) return nil;
-
-    double cur = MPCReadDoubleProp(pvc, @"currentVideoMediaTime");
-    double total = MPCReadDoubleProp(pvc, @"currentVideoTotalMediaTime");
-    if (total <= 0) total = MPCReadDoubleProp(sv, @"totalMediaTime");
-
-    NSString *title = MPCReadPropString(pvc, @"videoTitle")
-                   ?: MPCReadPropString(av, @"title")
-                   ?: MPCReadPropString(sv, @"title")
-                   ?: MPCReadPropString(mlv, @"title")
-                   ?: MPCReadPropString(vd, @"title");
-    if (title.length == 0) {
-        id ov = MPCObjectProperty(pvc, @"activeVideoPlayerOverlay");
-        title = MPCReadPropString(ov, @"videoTitle") ?: MPCReadLabelText(ov, @"titleLabel");
-    }
-    if (title.length == 0) return nil;
-
-    NSString *author = MPCReadPropString(sv, @"author")
-                   ?: MPCReadPropString(mlv, @"author")
-                   ?: MPCReadPropString(vd, @"author")
-                   ?: MPCReadPropString(vd, @"channelName")
-                   ?: MPCReadPropString(vd, @"channelTitle")
-                   ?: MPCReadPropString(pvc, @"channelName") ?: @"YouTube";
-
-    BOOL foundState = NO;
-    BOOL playing = MPCReadBoolProp(pvc, @"isPlaying", &foundState);
-    if (!foundState) {
-        static NSString *lastVid = nil;
-        static double lastTime = -1;
-        static BOOL inferredPlaying = YES;
-        NSTimeInterval now = NSDate.date.timeIntervalSince1970;
-        static NSTimeInterval lastWall = 0;
-        if (![lastVid isEqualToString:vid]) {
-            inferredPlaying = YES;
-        } else if (now - lastWall >= 0.7) {
-            inferredPlaying = (lastTime >= 0 && cur > lastTime + 0.01 && cur < total - 0.2);
-        }
-        lastVid = [vid copy];
-        lastTime = cur;
-        lastWall = now;
-        playing = inferredPlaying;
-    }
-
-    NSString *thumb = [NSString stringWithFormat:@"https://i.ytimg.com/vi/%@/hqdefault.jpg", vid];
-    return [[MPCMediaUpdate alloc] initWithStopped:NO playing:playing title:title channel:author videoID:vid thumbnailURL:thumb currentTime:MAX(0, cur) totalTime:MAX(0, total)];
-}
-
-static MPCMediaUpdate *MPCCurrentAnyUpdate(void) {
-    id media = MPCObjectProperty(MPCLegacyRPC(), @"media");
-    MPCMediaUpdate *legacy = MPCMediaFromLegacy(media);
-    if (legacy && legacy.title.length > 0) return legacy;
-    return MPCReadStandaloneUpdate();
-}
-
 static void MPCMirrorCurrentPresence(void) {
-    MPCMediaUpdate *update = MPCCurrentAnyUpdate();
+    id media = MPCObjectProperty(MPCLegacyRPC(), @"media");
+    MPCMediaUpdate *update = MPCMediaFromLegacy(media);
     if (update && update.title.length > 0) {
         MPCPublishUpdate(update, NO);
     }
@@ -300,10 +168,10 @@ static void MPCStartMirrorTimer(void) {
             if (!MPCMobileIsEnabled()) return;
             MPCDiscordClient *client = MPCClient();
             if (!client.isReady) return;
-            MPCMediaUpdate *update = MPCCurrentAnyUpdate();
-            static BOOL hadPresence = NO;
+            id media = MPCObjectProperty(MPCLegacyRPC(), @"media");
+            MPCMediaUpdate *update = MPCMediaFromLegacy(media);
             if (!update) {
-                if (hadPresence) { MPCPublishUpdate(nil, NO); hadPresence = NO; }
+                MPCPublishUpdate(nil, NO);
                 return;
             }
             if (update.title.length == 0) return;
@@ -323,7 +191,7 @@ static void MPCStartMirrorTimer(void) {
             if (changed) {
                 MPCLogMessage([NSString stringWithFormat:@"mirror: video=%@ title=%@", update.videoID, update.title]);
             }
-            hadPresence = MPCPublishUpdate(update, NO) || hadPresence;
+            MPCPublishUpdate(update, NO);
         }];
         [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
     });
@@ -559,57 +427,6 @@ static void HookSceneOpenURL(id self, SEL _cmd, UIScene *scene, NSSet<UIOpenURLC
     }
 }
 
-@interface MPCFloatingRPCButton : UIControl
-@property (nonatomic, assign) CGPoint dragStartCenter;
-@end
-@implementation MPCFloatingRPCButton
-- (instancetype)initWithFrame:(CGRect)frame {
-    self = [super initWithFrame:frame];
-    if (self) {
-        self.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.45];
-        self.layer.cornerRadius = frame.size.width / 2.0;
-        self.layer.masksToBounds = YES;
-        [self setTitle:@"RPC" forState:UIControlStateNormal];
-        [self setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        self.titleLabel.font = [UIFont boldSystemFontOfSize:10.0];
-        [self addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
-        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragged:)];
-        [self addGestureRecognizer:pan];
-    }
-    return self;
-}
-- (void)dragged:(UIPanGestureRecognizer *)pan {
-    UIView *p = self.superview;
-    if (!p) return;
-    CGPoint t = [pan translationInView:p];
-    if (pan.state == UIGestureRecognizerStateBegan) self.dragStartCenter = self.center;
-    CGPoint c = CGPointMake(self.dragStartCenter.x + t.x, self.dragStartCenter.y + t.y);
-    CGFloat r = self.bounds.size.width / 2.0 + 4;
-    c.x = MIN(MAX(c.x, r), p.bounds.size.width - r);
-    c.y = MIN(MAX(c.y, r + 48), p.bounds.size.height - r - 48);
-    self.center = c;
-}
-- (void)openSettings { YPMCPresentMobileRPCSettings(); }
-@end
-
-static void MPCShowFloatingSettingsButton(void) {
-    if ([NSUserDefaults.standardUserDefaults boolForKey:@"mpcHideFloatingButton"]) return;
-    UIWindow *target = nil;
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (![scene isKindOfClass:UIWindowScene.class]) continue;
-        for (UIWindow *w in ((UIWindowScene *)scene).windows) {
-            if (w.isKeyWindow) { target = w; break; }
-        }
-        if (!target) target = ((UIWindowScene *)scene).windows.firstObject;
-        if (target) break;
-    }
-    if (!target) return;
-    for (UIView *v in target.subviews) if ([v isKindOfClass:MPCFloatingRPCButton.class]) return;
-    MPCFloatingRPCButton *btn = [[MPCFloatingRPCButton alloc] initWithFrame:CGRectMake(6, 180, 38, 38)];
-    btn.autoresizingMask = UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleBottomMargin;
-    [target addSubview:btn];
-}
-
 __attribute__((constructor)) static void mpc_install_runtime_hooks(void) {
     MPCLogMessage(@"YTLiteMobileRPC runtime ctor start (Substrate-independent hooks)");
     Class rpc = NSClassFromString(@"YTPDiscordRPC");
@@ -627,11 +444,17 @@ __attribute__((constructor)) static void mpc_install_runtime_hooks(void) {
     MPCLogMessage([NSString stringWithFormat:@"hooks installed: rpcTable=%d didSelect=%d appURL=%d sceneURL=%d",
                    OrigRpcTable != NULL, OrigDidSelectRow != NULL, OrigAppOpenURL != NULL, OrigSceneOpenURL != NULL]);
 
-    MPCStartLocalServer();
-    MPCStartMirrorTimer();
-    (void)[MPCClient() restoreSession];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        MPCShowFloatingSettingsButton();
-    });
+    if (rpc) {
+        MPCStartLocalServer();
+        MPCStartMirrorTimer();
+        (void)[MPCClient() restoreSession];
+    }
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (![defaults boolForKey:@"mpcOnboardingShown"]) {
+        [defaults setBool:YES forKey:@"mpcOnboardingShown"];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            YPMCPresentMobileRPCSettings();
+        });
+    }
 }

@@ -93,7 +93,7 @@ def patch_main_executable(exe_data, dylib_rpath, executable_name_hint=""):
     return bytes(out)
 
 
-def repack(base_path, donor_path, loader_path, out_path, display_name=None, bundle_id=None, replace_dylibs=None, remove_dylibs=None, keep_only_dylibs=None):
+def repack(base_path, donor_path, loader_path, out_path, display_name=None, bundle_id=None, replace_dylibs=None, remove_dylibs=None, keep_only_dylibs=None, replace_bundles=None):
     with zipfile.ZipFile(base_path) as zbase, zipfile.ZipFile(donor_path) as zdonor:
         b_app = find_app_root(zbase)
         d_app = find_app_root(zdonor)
@@ -157,6 +157,22 @@ def repack(base_path, donor_path, loader_path, out_path, display_name=None, bund
                 files[key] = f.read()
             print(f"replaced {name} from {path}")
 
+        # Replace root .bundle resources (e.g. YTLite.bundle) from a directory.
+        import os
+        for bname, src_dir in (replace_bundles or {}).items():
+            prefix = b_app + bname + "/"
+            for stale in [k for k in list(files.keys()) if k.startswith(prefix)]:
+                del files[stale]
+            count = 0
+            for root, _, fnames in os.walk(src_dir):
+                for fn in fnames:
+                    full = os.path.join(root, fn)
+                    rel = os.path.relpath(full, src_dir).replace("\\", "/")
+                    with open(full, "rb") as fh:
+                        files[prefix + rel] = fh.read()
+                    count += 1
+            print(f"replaced {bname} from {src_dir} ({count} files)")
+
         # Bundle the loader dylib.
         with open(loader_path, "rb") as f:
             loader_bytes = f.read()
@@ -194,5 +210,12 @@ if __name__ == "__main__":
     for spec in args.replace_dylib:
         name, path = spec.split("=", 1)
         replacements[name] = path
+    p.add_argument("--replace-bundle", action="append", default=[], metavar="NAME=DIR",
+                   help="Replace app-root bundle NAME with contents of directory DIR")
+    args = p.parse_args()
+    bundles = {}
+    for spec in args.replace_bundle:
+        name, path = spec.split("=", 1)
+        bundles[name] = path
     repack(args.base, args.donor, args.loader, args.output, args.display_name, args.bundle_id, replacements,
-           args.remove_dylib, set(args.keep_only_dylib))
+           args.remove_dylib, set(args.keep_only_dylib), bundles)
