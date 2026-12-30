@@ -93,7 +93,7 @@ def patch_main_executable(exe_data, dylib_rpath, executable_name_hint=""):
     return bytes(out)
 
 
-def repack(base_path, donor_path, loader_path, out_path, display_name=None, bundle_id=None, replace_dylibs=None, remove_dylibs=None):
+def repack(base_path, donor_path, loader_path, out_path, display_name=None, bundle_id=None, replace_dylibs=None, remove_dylibs=None, keep_only_dylibs=None):
     with zipfile.ZipFile(base_path) as zbase, zipfile.ZipFile(donor_path) as zdonor:
         b_app = find_app_root(zbase)
         d_app = find_app_root(zdonor)
@@ -130,6 +130,9 @@ def repack(base_path, donor_path, loader_path, out_path, display_name=None, bund
                     break
             if skip:
                 continue
+            if keep_only_dylibs and top == "Frameworks" and rel.count("/") == 1 and rel.endswith(".dylib"):
+                if rel[len("Frameworks/"):] not in keep_only_dylibs:
+                    continue
             keep = (
                 top == "Frameworks"
                 or top.endswith(".bundle")
@@ -184,9 +187,12 @@ if __name__ == "__main__":
                    help="Replace Frameworks/<NAME> with the dylib at PATH (repeatable)")
     p.add_argument("--remove-dylib", action="append", default=[], metavar="NAME",
                    help="Omit Frameworks/<NAME> and matching .bundle/.framework from the donor")
+    p.add_argument("--keep-only-dylib", action="append", default=[], metavar="NAME",
+                   help="When set (repeatable), copy ONLY these Frameworks/*.dylib files from the donor")
     args = p.parse_args()
     replacements = {}
     for spec in args.replace_dylib:
         name, path = spec.split("=", 1)
         replacements[name] = path
-    repack(args.base, args.donor, args.loader, args.output, args.display_name, args.bundle_id, replacements, args.remove_dylib)
+    repack(args.base, args.donor, args.loader, args.output, args.display_name, args.bundle_id, replacements,
+           args.remove_dylib, set(args.keep_only_dylib))

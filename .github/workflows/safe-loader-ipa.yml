@@ -26,7 +26,7 @@ on:
       release_tag:
         description: "Release tag to publish the fixed IPA"
         required: true
-        default: "mobile-rpc-safe-26-no-4tweaks"
+        default: "mobile-rpc-safe-27-minimal-3tweaks"
         type: string
       display_name:
         description: "Installed app display name"
@@ -182,10 +182,9 @@ jobs:
             --loader MPTweakLoader.dylib \
             --replace-dylib "YTLiteMobileRPC.dylib=$GITHUB_WORKSPACE/YTLiteMobileRPC_new.dylib" \
             --replace-dylib "VolumeBoostYT.dylib=$GITHUB_WORKSPACE/VolumeBoostYT_new.dylib" \
-            --remove-dylib "Gonerino.dylib" \
-            --remove-dylib "YTUHD.dylib" \
-            --remove-dylib "YouPiP.dylib" \
-            --remove-dylib "YTPlaybackFix.dylib" \
+            --keep-only-dylib "YTLite.dylib" \
+            --keep-only-dylib "YTLiteMobileRPC.dylib" \
+            --keep-only-dylib "VolumeBoostYT.dylib" \
             --output YouTubePlus_MaxTube_MobileRPC_safe.ipa \
             --display-name "$DISPLAY_NAME" \
             --bundle-id "$BUNDLE_ID"
@@ -208,13 +207,19 @@ jobs:
                   'Payload/YouTube.app/Frameworks/CydiaSubstrate.framework/CydiaSubstrate',
               ]:
                   assert need in names, f'missing {need}'
-              for removed in [
-                  'Payload/YouTube.app/Frameworks/Gonerino.dylib',
-                  'Payload/YouTube.app/Frameworks/YTUHD.dylib',
-                  'Payload/YouTube.app/Frameworks/YouPiP.dylib',
-                  'Payload/YouTube.app/Frameworks/YTPlaybackFix.dylib',
-              ]:
-                  assert removed not in names, f'should have been removed: {removed}'
+              root_dylibs = sorted(
+                  n for n in names
+                  if n.startswith('Payload/YouTube.app/Frameworks/') and n.endswith('.dylib')
+                  and '/' not in n[len('Payload/YouTube.app/Frameworks/'):]
+              )
+              allowed = sorted([
+                  'Payload/YouTube.app/Frameworks/MPTweakLoader.dylib',
+                  'Payload/YouTube.app/Frameworks/VolumeBoostYT.dylib',
+                  'Payload/YouTube.app/Frameworks/YTLite.dylib',
+                  'Payload/YouTube.app/Frameworks/YTLiteMobileRPC.dylib',
+              ])
+              assert root_dylibs == allowed, f'unexpected Frameworks dylibs: {root_dylibs}'
+              print('Frameworks dylibs are exactly:', root_dylibs)
               info = plistlib.loads(z.read('Payload/YouTube.app/Info.plist'))
               schemes = [s for t in info.get('CFBundleURLTypes', []) for s in t.get('CFBundleURLSchemes', [])]
               assert 'discord-1586924003447144540' in schemes, schemes
