@@ -1,37 +1,63 @@
-"""Repack and verify the official-YTPlus test IPA (phase 1 minimal or phase 2 full).
+"""Repack and verify the YTPlus test IPA (phase 1 minimal or phase 2 full).
 
 Environment:
   DISPLAY_NAME, BUNDLE_ID
-  INCLUDE_ALL_TWEAKS: "true" restores every donor tweak except Gonerino/YTUHD,
-                      keeping the official YTPlus binary.
+  INCLUDE_ALL_TWEAKS: "true" restores every donor tweak except Gonerino/YTUHD.
                       "false" keeps only YTPlus + VolumeBoostYT + MobileRPC.
+  USE_CRACKED_YTPLUS: "true" uses the cracked YTPlus binary asset and the donor's
+                      existing YTLite.bundle. "false" uses official YTPlus 6.0.3
+                      dylib and bundle.
 """
 
+import hashlib
 import os
 import subprocess
 import sys
+import urllib.request
 import zipfile
 
 WORKSPACE = os.environ.get("GITHUB_WORKSPACE", os.getcwd())
 OUT_NAME = "YouTubePlus_MaxTube_MobileRPC_safe.ipa"
+CRACKED_ASSET_URL = "https://github.com/cherjp/YTLite/releases/download/cracked-ytplus-asset/YTLite_Cracked.dylib"
+CRACKED_EXPECTED_SIZE = 39239632
+
+
+def resolve_ytplus_binary(use_cracked):
+    if not use_cracked:
+        return os.path.join(WORKSPACE, "YTLite_official.dylib"), True
+
+    dest = os.path.join(WORKSPACE, "YTLite_cracked.dylib")
+    req = urllib.request.Request(CRACKED_ASSET_URL, headers={"User-Agent": "curl/8"})
+    with urllib.request.urlopen(req, timeout=300) as resp, open(dest, "wb") as out:
+        out.write(resp.read())
+    size = os.path.getsize(dest)
+    assert size == CRACKED_EXPECTED_SIZE, f"cracked YTLite size mismatch: {size}"
+    md5 = hashlib.md5(open(dest, "rb").read()).hexdigest().upper()
+    print(f"Downloaded cracked YTLite.dylib: {size} bytes, md5={md5}")
+    assert md5.startswith("5CDFDD8B"), f"unexpected cracked binary md5: {md5}"
+    return dest, False
 
 
 def run_repack():
     include_all = os.environ.get("INCLUDE_ALL_TWEAKS", "false").lower() == "true"
+    use_cracked = os.environ.get("USE_CRACKED_YTPLUS", "true").lower() == "true"
+    yt_dlib, use_official_bundle = resolve_ytplus_binary(use_cracked)
+
     cmd = [
         sys.executable,
         os.path.join(WORKSPACE, "mpc/scripts/repack_with_loader.py"),
         "--base", "base_clean.ipa",
         "--donor", "donor.ipa",
         "--loader", "MPTweakLoader.dylib",
-        "--replace-dylib", f"YTLite.dylib={WORKSPACE}/YTLite_official.dylib",
+        "--replace-dylib", f"YTLite.dylib={yt_dlib}",
         "--replace-dylib", f"YTLiteMobileRPC.dylib={WORKSPACE}/YTLiteMobileRPC_new.dylib",
         "--replace-dylib", f"VolumeBoostYT.dylib={WORKSPACE}/VolumeBoostYT_new.dylib",
-        "--replace-bundle", f"YTLite.bundle={WORKSPACE}/YTLite_bundle",
         "--output", OUT_NAME,
         "--display-name", os.environ.get("DISPLAY_NAME", "YouTube"),
         "--bundle-id", os.environ.get("BUNDLE_ID", "com.google.ios.youtube"),
     ]
+    if use_official_bundle:
+        cmd += ["--replace-bundle", f"YTLite.bundle={WORKSPACE}/YTLite_bundle"]
     if include_all:
         cmd += ["--remove-dylib", "Gonerino.dylib", "--remove-dylib", "YTUHD.dylib"]
     else:
@@ -41,10 +67,10 @@ def run_repack():
     subprocess.run(cmd, check=True)
     subprocess.run([sys.executable, "mpc/scripts/check_ipa_header.py", OUT_NAME], check=True)
     subprocess.run(["unzip", "-tq", OUT_NAME], check=True, stdout=subprocess.DEVNULL)
-    verify_bundle(include_all)
+    verify_bundle(include_all, yt_dlib)
 
 
-def verify_bundle(include_all):
+def verify_bundle(include_all, yt_dlib):
     with zipfile.ZipFile(OUT_NAME) as z:
         names = set(z.namelist())
         for need in [
@@ -76,10 +102,9 @@ def verify_bundle(include_all):
                 fw_prefix + "libswiftCompatibilitySpan.dylib",
             ])
             assert root_dylibs == allowed, f"unexpected Frameworks dylibs: {root_dylibs}"
-            print("Minimal official-YTPlus build dylibs:", root_dylibs)
+            print("Minimal YTPlus build dylibs:", root_dylibs)
 
-        # Confirm the bundled YTLite binary is byte-identical to the official deb's binary.
-        with open(os.path.join(WORKSPACE, "YTLite_official.dylib"), "rb") as f:
+        with open(yt_dlib, "rb") as f:
             assert z.read(fw_prefix + "YTLite.dylib") == f.read(), "YTLite.dylib mismatch"
 
         import plistlib
@@ -87,11 +112,13 @@ def verify_bundle(include_all):
         schemes = [s for t in info.get("CFBundleURLTypes", []) for s in t.get("CFBundleURLSchemes", [])]
         assert "discord-1586924003447144540" in schemes, schemes
         assert "discord" in info.get("LSApplicationQueriesSchemes", [])
-        print("Verified official YTPlus dylib, bundle contents and Discord URL schemes.")
+        print("Verified selected YTPlus dylib, bundle contents and Discord URL schemes.")
 
 
 if __name__ == "__main__":
     if "--verify-only" in sys.argv:
-        verify_bundle(os.environ.get("INCLUDE_ALL_TWEAKS", "false").lower() == "true")
+        use_cracked = os.environ.get("USE_CRACKED_YTPLUS", "true").lower() == "true"
+        yt_path = os.path.join(WORKSPACE, "YTLite_cracked.dylib" if use_cracked else "YTLite_official.dylib")
+        verify_bundle(os.environ.get("INCLUDE_ALL_TWEAKS", "false").lower() == "true", yt_path)
     else:
         run_repack()

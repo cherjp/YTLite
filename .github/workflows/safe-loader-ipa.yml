@@ -31,7 +31,12 @@ on:
       include_all_tweaks:
         description: "false = YTPlus + VolumeBoostYT + MobileRPC only; true = restore all tweaks except Gonerino and YTUHD"
         required: true
-        default: false
+        default: true
+        type: boolean
+      use_cracked_ytplus:
+        description: "true = use cracked YTPlus binary asset; false = use official YTPlus v6.0.3 from deb"
+        required: true
+        default: true
         type: boolean
       display_name:
         description: "Installed app display name"
@@ -194,6 +199,7 @@ jobs:
           DISPLAY_NAME: ${{ inputs.display_name }}
           BUNDLE_ID: ${{ inputs.bundle_id }}
           INCLUDE_ALL_TWEAKS: ${{ inputs.include_all_tweaks }}
+          USE_CRACKED_YTPLUS: ${{ inputs.use_cracked_ytplus }}
         run: |
           python3 mpc/scripts/build_variant.py
 
