@@ -22,9 +22,31 @@ CRACKED_ASSET_URL = "https://github.com/cherjp/YTLite/releases/download/cracked-
 CRACKED_EXPECTED_SIZE = 39239632
 
 
+def patch_official_license_check(src_path, dst_path):
+    """Patch the official YTPlus 6.0.3 license-warning function (0xd1fd8) to ret.
+
+    Only 4 bytes of __text change; license prompts are suppressed while keeping
+    the smooth official binary untouched otherwise.
+    """
+    data = bytearray(open(src_path, "rb").read())
+    off = 0xD1FD8
+    expected = bytes.fromhex("ff4302d1")  # sub sp, sp, #0x90
+    ret_insn = bytes.fromhex("c0035fd6")  # ret
+    assert bytes(data[off:off + 4]) == expected, "unexpected bytes at license check offset"
+    data[off:off + 4] = ret_insn
+    orig = open(src_path, "rb").read()
+    diffs = [i for i in range(len(orig)) if orig[i] != data[i]]
+    assert diffs and min(diffs) == off and max(diffs) == off + 3 and len(diffs) == 4, "patch exceeds 4-byte scope"
+    with open(dst_path, "wb") as f:
+        f.write(data)
+    print(f"Applied 4-byte license-warning ret patch to {dst_path} (only bytes at 0x{off:#x} changed)")
+    return dst_path
+
+
 def resolve_ytplus_binary(use_cracked):
     if not use_cracked:
-        return os.path.join(WORKSPACE, "YTLite_official.dylib"), True
+        patched = os.path.join(WORKSPACE, "YTLite_official_patched.dylib")
+        return patch_official_license_check(os.path.join(WORKSPACE, "YTLite_official.dylib"), patched), True
 
     dest = os.path.join(WORKSPACE, "YTLite_cracked.dylib")
     req = urllib.request.Request(CRACKED_ASSET_URL, headers={"User-Agent": "curl/8"})
