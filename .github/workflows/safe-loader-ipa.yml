@@ -26,7 +26,7 @@ on:
       release_tag:
         description: "Release tag to publish the fixed IPA"
         required: true
-        default: "mobile-rpc-safe-25-no-gonerino-ytuhd"
+        default: "mobile-rpc-safe-26-no-4tweaks"
         type: string
       display_name:
         description: "Installed app display name"
@@ -184,6 +184,8 @@ jobs:
             --replace-dylib "VolumeBoostYT.dylib=$GITHUB_WORKSPACE/VolumeBoostYT_new.dylib" \
             --remove-dylib "Gonerino.dylib" \
             --remove-dylib "YTUHD.dylib" \
+            --remove-dylib "YouPiP.dylib" \
+            --remove-dylib "YTPlaybackFix.dylib" \
             --output YouTubePlus_MaxTube_MobileRPC_safe.ipa \
             --display-name "$DISPLAY_NAME" \
             --bundle-id "$BUNDLE_ID"
@@ -209,6 +211,8 @@ jobs:
               for removed in [
                   'Payload/YouTube.app/Frameworks/Gonerino.dylib',
                   'Payload/YouTube.app/Frameworks/YTUHD.dylib',
+                  'Payload/YouTube.app/Frameworks/YouPiP.dylib',
+                  'Payload/YouTube.app/Frameworks/YTPlaybackFix.dylib',
               ]:
                   assert removed not in names, f'should have been removed: {removed}'
               info = plistlib.loads(z.read('Payload/YouTube.app/Info.plist'))
