@@ -20,6 +20,8 @@ NS_ASSUME_NONNULL_BEGIN
     NSNumber *_endTimestamp;
     NSArray *_buttons;
     BOOL _useListeningType;
+    NSInteger _activityType;
+    NSString *_statusDisplayMode;
 }
 @property (nonatomic, copy) NSString *details;
 @property (nonatomic, copy) NSString *state;
@@ -35,6 +37,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSArray<NSDictionary<NSString *, NSString *> *> *buttons;
 /// YES renders the activity as Listening so Discord shows a seekbar.
 @property (nonatomic, assign) BOOL useListeningType;
+/// Discord ActivityType value: 0 = Playing, 2 = Listening, 3 = Watching.
+@property (nonatomic, assign) NSInteger activityType;
+/// Status line text choice: "name" (app name), "state", or "details".
+@property (nonatomic, copy) NSString *statusDisplayMode;
 @end
 
 /// Builds the legacy default Watching activity (used by core tests / fallback).

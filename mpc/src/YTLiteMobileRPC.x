@@ -16,7 +16,6 @@ extern void YPMCPresentMobileRPCSettings(void);
 extern void MPCLogMessage(NSString *message);
 
 static NSString *MPCDiscordURLScheme(void) {
-    // The build replaces this placeholder with discord-<numeric Application ID>.
     return @"discord-config_token";
 }
 
@@ -46,7 +45,7 @@ static double MPCDoubleProperty(id object, NSString *selectorName) {
 static id MPCLegacyRPC(void) {
     Class rpcClass = NSClassFromString(@"YTPDiscordRPC");
     SEL shared = NSSelectorFromString(@"sharedPresence");
-    if (!class_respondsToSelector(object_getClass(rpcClass), shared)) return nil;
+    if (!rpcClass || !class_respondsToSelector(object_getClass(rpcClass), shared)) return nil;
     return ((id (*)(id, SEL))objc_msgSend)(rpcClass, shared);
 }
 
@@ -114,12 +113,11 @@ static NSString *MPCCurrentChannelURL(NSString *author) {
 }
 
 static BOOL MPCPublishUpdate(MPCMediaUpdate *update, BOOL refresh) {
+    MPCDiscordClient *client = MPCClient();
     if (!update || update.stopped) {
-        MPCDiscordClient *client = MPCClient();
         if (client.isReady) [client clearPresence];
         return NO;
     }
-    MPCDiscordClient *client = MPCClient();
     if (!client || !client.isReady) return NO;
     int64_t now = (int64_t)(NSDate.date.timeIntervalSince1970 * 1000.0);
     MPCActivity *activity = MPCActivityFromUpdateWithConfig(
@@ -158,15 +156,11 @@ void YPMCMobileRPCSetEnabled(BOOL enabled) {
     if (client) {
         BOOL restored = [client restoreSession];
         MPCLogMessage([NSString stringWithFormat:@"SetEnabled: restoreSession=%d", restored]);
-        // The next player update will connect; also push current state if ready.
         MPCMirrorCurrentPresence();
     }
     MPCLogMessage(@"SetEnabled: end");
 }
 
-// YTLite's own HTTP updates can stop when the player switches directly from one
-// video to another (closing the player first makes it work again). Mirror the
-// current RPCMedia on a timer so the Discord presence always follows the player.
 static void MPCStartMirrorTimer(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
@@ -175,10 +169,9 @@ static void MPCStartMirrorTimer(void) {
             MPCDiscordClient *client = MPCClient();
             if (!client.isReady) return;
             id media = MPCObjectProperty(MPCLegacyRPC(), @"media");
-            if (!media) return;
             MPCMediaUpdate *update = MPCMediaFromLegacy(media);
             if (!update) {
-                MPCPublishUpdate(update, NO);
+                MPCPublishUpdate(nil, NO);
                 return;
             }
             if (update.title.length == 0) return;
@@ -211,13 +204,8 @@ static void MPCStartLocalServer(void) {
         server = [MPCPhoneServer new];
         server.updateSink = ^BOOL(MPCMediaUpdate *update) {
             if (!MPCMobileIsEnabled()) return YES;
-            // YTLite sometimes posts a loading/empty update while switching videos.
-            // Publishing it would overwrite the presence with "Unknown video"; the
-            // mirror timer publishes the real title as soon as it is available.
             if (!update.stopped && update.title.length == 0) return YES;
             MPCPublishUpdate(update, NO);
-            // YTLite's existing client expects an accepted local server response.
-            // Discord connection state is reported separately by /health.
             return YES;
         };
         server.healthProvider = ^NSDictionary<NSString *, id> *{
@@ -238,21 +226,17 @@ static void MPCStartLocalServer(void) {
     });
 }
 
-// Configure YTLite's existing RPC client to send only to the loopback receiver.
-// No player hook is duplicated: YTLite continues to decide which YT player
-// events are watchable and builds the title/channel/time payload.
 static void MPCConfigureExistingRPC(void) {
     NSUserDefaults *legacy = [[NSUserDefaults alloc] initWithSuiteName:kMPCLegacySuite];
     [legacy setObject:kMPCLocalEndpoint forKey:@"rpcAddress"];
     [legacy setBool:YES forKey:@"discordRPC"];
     [legacy synchronize];
-    // Some YTLite builds read the same keys from the app's standard domain.
     [NSUserDefaults.standardUserDefaults setObject:kMPCLocalEndpoint forKey:@"rpcAddress"];
     [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"discordRPC"];
 
     Class playerSettingsClass = NSClassFromString(@"YTPPlayerSettings");
     SEL sharedSettings = NSSelectorFromString(@"sharedSettings");
-    if (class_respondsToSelector(object_getClass(playerSettingsClass), sharedSettings)) {
+    if (playerSettingsClass && class_respondsToSelector(object_getClass(playerSettingsClass), sharedSettings)) {
         id settings = ((id (*)(id, SEL))objc_msgSend)(playerSettingsClass, sharedSettings);
         SEL setShows = NSSelectorFromString(@"setShowsDiscordPresence:");
         if ([settings respondsToSelector:setShows]) {
@@ -261,90 +245,39 @@ static void MPCConfigureExistingRPC(void) {
     }
 }
 
-static void (*OrigSetServerURL)(id, SEL, NSString *);
+// -------------------------------------------------------------------------
+// Pure Objective-C runtime hooks (method_setImplementation), independent of
+// CydiaSubstrate / Logos hooking, so they work even when loaded via dlopen().
+// -------------------------------------------------------------------------
+
+static IMP OrigSetServerURL = NULL;
+static IMP OrigBuildBody = NULL;
+static IMP OrigSendBody = NULL;
+static IMP OrigSetShowsDiscord = NULL;
+static IMP OrigRpcTable = NULL;
+static IMP OrigDidSelectRow = NULL;
+static IMP OrigAppOpenURL = NULL;
+static IMP OrigSceneOpenURL = NULL;
+
+static IMP MPCSwizzle(Class cls, SEL sel, IMP newImp) {
+    if (!cls) return NULL;
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) return NULL;
+    IMP orig = method_getImplementation(m);
+    if (orig != newImp) method_setImplementation(m, newImp);
+    return orig;
+}
 
 static void HookSetServerURL(id self, SEL _cmd, NSString *address) {
-    // Never let YTLite send to a stale LAN/PC address from its settings.
     (void)address;
-    if (OrigSetServerURL) OrigSetServerURL(self, _cmd, kMPCLocalEndpoint);
+    if (OrigSetServerURL) ((void (*)(id, SEL, NSString *))OrigSetServerURL)(self, _cmd, kMPCLocalEndpoint);
 }
 
-static void MPCInstallRPCRedirect(Class cls) {
-    Method method = class_getInstanceMethod(cls, NSSelectorFromString(@"setServerURL:"));
-    if (!method) {
-        NSLog(@"[YTLite Mobile RPC] YTPDiscordRPC.setServerURL: not found");
-        return;
-    }
-    OrigSetServerURL = (void (*)(id, SEL, NSString *))method_getImplementation(method);
-    method_setImplementation(method, (IMP)HookSetServerURL);
+static void HookSetShowsDiscord(id self, SEL _cmd, BOOL value) {
+    (void)value;
+    if (OrigSetShowsDiscord) ((void (*)(id, SEL, BOOL))OrigSetShowsDiscord)(self, _cmd, YES);
 }
 
-static BOOL MPCModelContainsMobileRow(id model) {
-    if (![model respondsToSelector:NSSelectorFromString(@"sections")]) return NO;
-    NSArray *sections = [model valueForKey:@"sections"];
-    if (![sections isKindOfClass:NSArray.class]) return NO;
-    for (id section in sections) {
-        NSArray *cells = [section respondsToSelector:NSSelectorFromString(@"cells")] ? [section valueForKey:@"cells"] : nil;
-        if (![cells isKindOfClass:NSArray.class]) continue;
-        for (id cell in cells) {
-            NSString *identifier = [cell respondsToSelector:NSSelectorFromString(@"identifier")] ? [cell valueForKey:@"identifier"] : nil;
-            if ([identifier isEqualToString:@"YTLiteMobileRPCItem"]) return YES;
-        }
-    }
-    return NO;
-}
-
-static void MPCAppendSettingsSection(id model) {
-    if (!model || MPCModelContainsMobileRow(model)) return;
-    Class sectionClass = NSClassFromString(@"DVNSection");
-    Class cellClass = NSClassFromString(@"DVNCell");
-    if (!sectionClass || !cellClass) return;
-    id tableSection = [[sectionClass alloc] init];
-    id row = [[cellClass alloc] init];
-    [(id)row setValue:@"Mobile Discord RPC" forKey:@"title"];
-    [(id)row setValue:@"YTLiteMobileRPCItem" forKey:@"identifier"];
-    [(id)row setValue:@"Discord と連携・オン/オフ" forKey:@"subtitle"];
-    // DVNCell type 5 is the tappable link/button row (disclosure chevron), as used by
-    // +[DVNCell cellWithTitle:subtitle:handler:]. The default type 0 renders a switch.
-    [(id)row setValue:@5 forKey:@"type"];
-    [(id)tableSection setValue:@"Mobile Discord RPC" forKey:@"header"];
-    [(id)tableSection setValue:@"YTLiteMobileRPCItem" forKey:@"identifier"];
-
-    SEL addCell = NSSelectorFromString(@"addCell:");
-    if ([(id)tableSection respondsToSelector:addCell]) {
-        ((void (*)(id, SEL, id))objc_msgSend)(tableSection, addCell, row);
-    }
-    SEL addSection = NSSelectorFromString(@"addSection:");
-    if ([(id)model respondsToSelector:addSection]) {
-        ((void (*)(id, SEL, id))objc_msgSend)(model, addSection, tableSection);
-    }
-}
-
-static BOOL MPCIsMobileRPCControlRow(id controller, NSIndexPath *indexPath) {
-    if (!indexPath) return NO;
-    id model = [controller respondsToSelector:NSSelectorFromString(@"model")] ? [controller valueForKey:@"model"] : nil;
-    NSArray *sections = [model respondsToSelector:NSSelectorFromString(@"sections")] ? [model valueForKey:@"sections"] : nil;
-    if (![sections isKindOfClass:NSArray.class] || indexPath.section >= (NSInteger)sections.count) return NO;
-    id section = sections[indexPath.section];
-    NSArray *cells = [section respondsToSelector:NSSelectorFromString(@"cells")] ? [section valueForKey:@"cells"] : nil;
-    if (![cells isKindOfClass:NSArray.class] || indexPath.row >= (NSInteger)cells.count) return NO;
-    id row = cells[indexPath.row];
-    NSString *identifier = [row respondsToSelector:NSSelectorFromString(@"identifier")] ? [row valueForKey:@"identifier"] : nil;
-    return [identifier isEqualToString:@"YTLiteMobileRPCItem"];
-}
-
-static BOOL MPCIsMobileRPCTableViewRow(UITableView *tableView, NSIndexPath *indexPath) {
-    UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
-    if ([cell.accessibilityIdentifier isEqualToString:@"YTLiteMobileRPCItem"]) return YES;
-    if ([cell.reuseIdentifier isEqualToString:@"YTLiteMobileRPCItem"]) return YES;
-    return [cell.textLabel.text isEqualToString:@"Mobile Discord RPC"];
-}
-
-// YTLite's YTPDiscordRPC puts media.currentTime / media.totalTime into the JSON
-// body with -[NSNumber numberWithDouble:]. On live streams one of those can be
-// NaN/Inf, and NSJSONSerialization throws an uncaught NSInvalidArgumentException
-// ("Invalid number value (NaN) in JSON write"), crashing the app. Sanitize the
-// body before it is serialized.
 static id MPCSanitizeJSONValue(id value) {
     if ([value isKindOfClass:NSDictionary.class]) {
         NSDictionary *dictionary = (NSDictionary *)value;
@@ -370,45 +303,105 @@ static id MPCSanitizeJSONValue(id value) {
     return value;
 }
 
-%hook YTPDiscordRPC
-- (id)buildBody {
-    return MPCSanitizeJSONValue(%orig);
+static id HookBuildBody(id self, SEL _cmd) {
+    id body = OrigBuildBody ? ((id (*)(id, SEL))OrigBuildBody)(self, _cmd) : nil;
+    return MPCSanitizeJSONValue(body);
 }
-- (void)_send:(id)body {
+
+static void HookSendBody(id self, SEL _cmd, id body) {
     @try {
-        %orig;
+        if (OrigSendBody) ((void (*)(id, SEL, id))OrigSendBody)(self, _cmd, body);
     } @catch (NSException *exception) {
         NSLog(@"[YTLite Mobile RPC] Ignored RPC send exception: %@", exception);
     }
 }
-%end
 
-%hook YTPPlayerSettings
-- (void)setShowsDiscordPresence:(BOOL)value {
-    // This private IPA is dedicated to the on-device receiver. Keep YTLite's
-    // own publisher enabled, while MPC's separate switch decides visibility.
-    %orig(YES);
+// -------------------------------------------------------------------------
+// Settings entry row appended to Discord RPC Integration.
+// -------------------------------------------------------------------------
+
+static BOOL MPCModelContainsMobileRow(id model) {
+    if (![model respondsToSelector:NSSelectorFromString(@"sections")]) return NO;
+    NSArray *sections = MPCTryValueForKey(model, @"sections");
+    if (![sections isKindOfClass:NSArray.class]) return NO;
+    for (id section in sections) {
+        NSArray *cells = MPCTryValueForKey(section, @"cells");
+        if (![cells isKindOfClass:NSArray.class]) continue;
+        for (id cell in cells) {
+            NSString *identifier = MPCTryValueForKey(cell, @"identifier");
+            if ([identifier isEqualToString:@"YTLiteMobileRPCItem"]) return YES;
+        }
+    }
+    return NO;
 }
-%end
 
-%hook YTPSettingsBuilder
-- (id)rpcTable {
-    id model = %orig;
+static void MPCAppendSettingsSection(id model) {
+    if (!model || MPCModelContainsMobileRow(model)) return;
+    @try {
+        Class sectionClass = NSClassFromString(@"DVNSection");
+        Class cellClass = NSClassFromString(@"DVNCell");
+        if (!sectionClass || !cellClass) {
+            MPCLogMessage(@"rpcTable: DVNSection/DVNCell class missing");
+            return;
+        }
+        id tableSection = [[sectionClass alloc] init];
+        id row = [[cellClass alloc] init];
+        [row setValue:@"Mobile Discord RPC" forKey:@"title"];
+        [row setValue:@"YTLiteMobileRPCItem" forKey:@"identifier"];
+        [row setValue:@"Discord と連携・詳細設定" forKey:@"subtitle"];
+        [row setValue:@5 forKey:@"type"]; // link row (chevron)
+        [tableSection setValue:@[row] forKey:@"cells"]; // set cells array directly
+        [tableSection setValue:@"Mobile Discord RPC" forKey:@"header"];
+        [tableSection setValue:@"YTLiteMobileRPCItem" forKey:@"identifier"];
+
+        NSArray *existing = MPCTryValueForKey(model, @"sections");
+        if ([existing isKindOfClass:NSArray.class]) {
+            NSMutableArray *mutableSections = [existing mutableCopy];
+            [mutableSections addObject:tableSection];
+            [model setValue:mutableSections forKey:@"sections"];
+        } else if ([model respondsToSelector:NSSelectorFromString(@"addSection:")]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(model, @selector(addSection:), tableSection);
+        }
+        NSArray *verifySections = MPCTryValueForKey(model, @"sections");
+        MPCLogMessage([NSString stringWithFormat:@"rpcTable: appended section (count=%lu)", (unsigned long)verifySections.count]);
+    } @catch (NSException *e) {
+        MPCLogMessage([NSString stringWithFormat:@"rpcTable append failed: %@", e.reason]);
+    }
+}
+
+static id HookRpcTable(id self, SEL _cmd) {
+    id model = OrigRpcTable ? ((id (*)(id, SEL))OrigRpcTable)(self, _cmd) : nil;
     MPCAppendSettingsSection(model);
     return model;
 }
-%end
 
-%hook DVNTableViewController
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+static BOOL MPCIsMobileRPCControlRow(id controller, NSIndexPath *indexPath) {
+    if (!indexPath) return NO;
+    id model = MPCTryValueForKey(controller, @"model");
+    NSArray *sections = MPCTryValueForKey(model, @"sections");
+    if (![sections isKindOfClass:NSArray.class] || indexPath.section >= (NSInteger)sections.count || indexPath.section < 0) return NO;
+    id section = sections[indexPath.section];
+    NSArray *cells = MPCTryValueForKey(section, @"cells");
+    if (![cells isKindOfClass:NSArray.class] || indexPath.row >= (NSInteger)cells.count || indexPath.row < 0) return NO;
+    NSString *identifier = MPCTryValueForKey(cells[indexPath.row], @"identifier");
+    return [identifier isEqualToString:@"YTLiteMobileRPCItem"];
+}
+
+static BOOL MPCIsMobileRPCTableViewRow(UITableView *tableView, NSIndexPath *indexPath) {
+    UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
+    if ([cell.accessibilityIdentifier isEqualToString:@"YTLiteMobileRPCItem"]) return YES;
+    if ([cell.reuseIdentifier isEqualToString:@"YTLiteMobileRPCItem"]) return YES;
+    return [cell.textLabel.text isEqualToString:@"Mobile Discord RPC"];
+}
+
+static void HookDidSelectRow(id self, SEL _cmd, UITableView *tableView, NSIndexPath *indexPath) {
     if (MPCIsMobileRPCControlRow(self, indexPath) || MPCIsMobileRPCTableViewRow(tableView, indexPath)) {
         [tableView deselectRowAtIndexPath:indexPath animated:YES];
         YPMCPresentMobileRPCSettings();
         return;
     }
-    %orig;
+    if (OrigDidSelectRow) ((void (*)(id, SEL, UITableView *, NSIndexPath *))OrigDidSelectRow)(self, _cmd, tableView, indexPath);
 }
-%end
 
 static BOOL MPCHandleIncomingURL(NSURL *url) {
     if (![url isKindOfClass:NSURL.class]) return NO;
@@ -418,33 +411,44 @@ static BOOL MPCHandleIncomingURL(NSURL *url) {
     return [client handleExternalAuthorizationCallback:url];
 }
 
-%hook YTAppDelegate
-- (BOOL)application:(UIApplication *)application openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey, id> *)options {
+static BOOL HookAppOpenURL(id self, SEL _cmd, UIApplication *app, NSURL *url, NSDictionary *options) {
     if (MPCHandleIncomingURL(url)) return YES;
-    return %orig;
+    if (OrigAppOpenURL) return ((BOOL (*)(id, SEL, UIApplication *, NSURL *, NSDictionary *))OrigAppOpenURL)(self, _cmd, app, url, options);
+    return NO;
 }
-%end
 
-%hook YTSceneDelegate
-- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts {
+static void HookSceneOpenURL(id self, SEL _cmd, UIScene *scene, NSSet<UIOpenURLContext *> *contexts) {
     BOOL handled = NO;
-    for (UIOpenURLContext *context in URLContexts) {
+    for (UIOpenURLContext *context in contexts) {
         if (MPCHandleIncomingURL(context.URL)) handled = YES;
     }
-    if (!handled) %orig;
+    if (!handled && OrigSceneOpenURL) {
+        ((void (*)(id, SEL, UIScene *, NSSet *))OrigSceneOpenURL)(self, _cmd, scene, contexts);
+    }
 }
-%end
 
-%ctor {
+__attribute__((constructor)) static void mpc_install_runtime_hooks(void) {
+    MPCLogMessage(@"YTLiteMobileRPC runtime ctor start (Substrate-independent hooks)");
     Class rpc = NSClassFromString(@"YTPDiscordRPC");
-    if (!rpc) return;
     MPCConfigureExistingRPC();
-    MPCInstallRPCRedirect(rpc);
-    MPCStartLocalServer();
-    MPCStartMirrorTimer();
-    // Always restore the Discord session so the link status is correct after a
-    // relaunch, even when the "show on Discord" switch is still off.
-    (void)[MPCClient() restoreSession];
+
+    OrigSetServerURL = MPCSwizzle(rpc, @selector(setServerURL:), (IMP)HookSetServerURL);
+    OrigBuildBody = MPCSwizzle(rpc, @selector(buildBody), (IMP)HookBuildBody);
+    OrigSendBody = MPCSwizzle(rpc, NSSelectorFromString(@"_send:"), (IMP)HookSendBody);
+    OrigSetShowsDiscord = MPCSwizzle(NSClassFromString(@"YTPPlayerSettings"), NSSelectorFromString(@"setShowsDiscordPresence:"), (IMP)HookSetShowsDiscord);
+    OrigRpcTable = MPCSwizzle(NSClassFromString(@"YTPSettingsBuilder"), NSSelectorFromString(@"rpcTable"), (IMP)HookRpcTable);
+    OrigDidSelectRow = MPCSwizzle(NSClassFromString(@"DVNTableViewController"), @selector(tableView:didSelectRowAtIndexPath:), (IMP)HookDidSelectRow);
+    OrigAppOpenURL = MPCSwizzle(NSClassFromString(@"YTAppDelegate"), NSSelectorFromString(@"application:openURL:options:"), (IMP)HookAppOpenURL);
+    OrigSceneOpenURL = MPCSwizzle(NSClassFromString(@"YTSceneDelegate"), @selector(scene:openURLContexts:), (IMP)HookSceneOpenURL);
+
+    MPCLogMessage([NSString stringWithFormat:@"hooks installed: rpcTable=%d didSelect=%d appURL=%d sceneURL=%d",
+                   OrigRpcTable != NULL, OrigDidSelectRow != NULL, OrigAppOpenURL != NULL, OrigSceneOpenURL != NULL]);
+
+    if (rpc) {
+        MPCStartLocalServer();
+        MPCStartMirrorTimer();
+        (void)[MPCClient() restoreSession];
+    }
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     if (![defaults boolForKey:@"mpcOnboardingShown"]) {
         [defaults setBool:YES forKey:@"mpcOnboardingShown"];

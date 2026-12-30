@@ -97,6 +97,14 @@ int main(void) {
         check([custom.details isEqualToString:@"再生中: A test video (0:42 / 3:33)"], @"custom details template");
         check([custom.state isEqualToString:@"ch: Test channel"], @"custom state template");
         check(custom.useListeningType, @"seekbar uses listening type");
+        check(custom.activityType == 3, @"default activityType when config has no activityType is watching");
+
+        NSMutableDictionary *typeCfg = [NSMutableDictionary dictionaryWithDictionary:cfg];
+        [typeCfg setObject:@"playing" forKey:@"activityType"];
+        [typeCfg setObject:@"details" forKey:@"statusDisplayMode"];
+        MPCActivity *playingAct = MPCActivityFromUpdateWithConfig(update, 100000, 42500, typeCfg, nil);
+        check(playingAct.activityType == 0, @"playing activityType maps to 0");
+        check([playingAct.statusDisplayMode isEqualToString:@"details"], @"statusDisplayMode preserved");
         check(custom.startTimestamp != nil && custom.endTimestamp != nil, @"seekbar timestamps set while playing");
         check(custom.buttons.count == 2, @"Discord buttons capped at 2");
         check([[custom.buttons.firstObject objectForKey:@"url"] isEqualToString:@"https://youtu.be/dQw4w9WgXcQ"], @"expanded {video_url} in button");

@@ -214,7 +214,7 @@ static UIViewController *YPMCWindowRootController(void) {
     switch (section) {
         case 0: return 2;
         case 1: return 2;
-        case 2: return 4;
+        case 2: return 6;
         default: return 3;
     }
 }
@@ -239,7 +239,7 @@ static UIViewController *YPMCWindowRootController(void) {
         case 1:
             return @"初回のみ Safari で Discord の認可を行います。トークンはこのアプリの Keychain にのみ保存されます。";
         case 2:
-            return @"初期値は従来の表示（Details = {title}, State = {channel}）です。シークバーを ON にすると Discord のシークバーが出る Listening 形式で送ります。使える記号: {title}, {channel}, {video_id}, {video_url}, {channel_url}, {current_time}, {total_time}, {remaining_time}, {time}";
+            return @"ステータスの種類で「プレイ中(Playing)・視聴中(Watching)・再生中(Listening)」を切り替えられます（表示文字は Discord の言語設定に依存）。シークバーは Listening で出ます。使える記号: {title}, {channel}, {video_id}, {video_url}, {channel_url}, {current_time}, {total_time}, {remaining_time}, {time}";
         case 3:
         case 4:
             return @"Discord のボタンは最大2個まで表示されます。URL は {video_url}（動画）・{channel_url}（チャンネル）・任意の https:// URL（プレースホルダー併用可）を指定できます。";
@@ -313,10 +313,33 @@ static UIViewController *YPMCWindowRootController(void) {
             return cell;
         }
         if (indexPath.row == 2) {
+            UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
+            cell.textLabel.text = @"ステータスの種類";
+            NSString *t = [d stringForKey:@"mpcActivityType"];
+            if (!t) t = YPMCReadBool(@"mpcSeekBarEnabled", YES) ? @"listening" : @"watching";
+            if ([t isEqualToString:@"playing"]) cell.detailTextLabel.text = @"プレイ中（Playing）";
+            else if ([t isEqualToString:@"listening"]) cell.detailTextLabel.text = @"再生中（Listening）";
+            else cell.detailTextLabel.text = @"視聴中（Watching）";
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            return cell;
+        }
+        if (indexPath.row == 3) {
             UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleDefault];
-            cell.textLabel.text = @"シークバーを表示（Listening 表示）";
+            cell.textLabel.text = @"シークバーを表示";
             self.seekBarSwitch.on = YPMCReadBool(@"mpcSeekBarEnabled", YES);
             cell.accessoryView = self.seekBarSwitch;
+            return cell;
+        }
+        if (indexPath.row == 4) {
+            UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
+            cell.textLabel.text = @"ステータス欄の表示テキスト";
+            NSString *sm = [d stringForKey:@"mpcStatusDisplay"] ?: @"name";
+            if ([sm isEqualToString:@"details"]) cell.detailTextLabel.text = @"Details（Details のテンプレート）";
+            else if ([sm isEqualToString:@"state"]) cell.detailTextLabel.text = @"State（State のテンプレート）";
+            else cell.detailTextLabel.text = @"アプリ名（YouTube Plus）";
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             return cell;
         }
         UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleDefault];
@@ -369,7 +392,41 @@ static UIViewController *YPMCWindowRootController(void) {
         } else if (indexPath.row == 1) {
             NSString *cur = [NSUserDefaults.standardUserDefaults stringForKey:@"mpcStateTemplate"] ?: @"{channel}";
             [self editTextWithTitle:@"State のテンプレート" initial:cur placeholder:@"{channel}" key:@"mpcStateTemplate"];
-        } else if (indexPath.row == 3) {
+        } else if (indexPath.row == 2) {
+            UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"ステータスの種類" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+            __weak typeof(self) weakSelf = self;
+            NSArray *types = @[@"playing", @"watching", @"listening"];
+            NSArray *labels = @[@"プレイ中（Playing）", @"視聴中（Watching）", @"再生中（Listening）"];
+            for (NSUInteger i = 0; i < types.count; i++) {
+                NSString *tv = types[i];
+                [sheet addAction:[UIAlertAction actionWithTitle:labels[i] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                    [NSUserDefaults.standardUserDefaults setObject:tv forKey:@"mpcActivityType"];
+                    MPCRepublishMobileRPCPresence();
+                    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf.tableView reloadData]; });
+                }]];
+            }
+            [sheet addAction:[UIAlertAction actionWithTitle:@"キャンセル" style:UIAlertActionStyleCancel handler:nil]];
+            sheet.popoverPresentationController.sourceView = self.view;
+            sheet.popoverPresentationController.sourceRect = self.view.bounds;
+            [self presentViewController:sheet animated:YES completion:nil];
+        } else if (indexPath.row == 4) {
+            UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"ステータス欄の表示テキスト" message:@"メンバー一覧のステータスに表示される1行目を選びます" preferredStyle:UIAlertControllerStyleActionSheet];
+            __weak typeof(self) weakSelf = self;
+            NSArray *modes = @[@"name", @"details", @"state"];
+            NSArray *labels = @[@"アプリ名（YouTube Plus）", @"Details（1行目のテンプレート）", @"State（2行目のテンプレート）"];
+            for (NSUInteger i = 0; i < modes.count; i++) {
+                NSString *mv = modes[i];
+                [sheet addAction:[UIAlertAction actionWithTitle:labels[i] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                    [NSUserDefaults.standardUserDefaults setObject:mv forKey:@"mpcStatusDisplay"];
+                    MPCRepublishMobileRPCPresence();
+                    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf.tableView reloadData]; });
+                }]];
+            }
+            [sheet addAction:[UIAlertAction actionWithTitle:@"キャンセル" style:UIAlertActionStyleCancel handler:nil]];
+            sheet.popoverPresentationController.sourceView = self.view;
+            sheet.popoverPresentationController.sourceRect = self.view.bounds;
+            [self presentViewController:sheet animated:YES completion:nil];
+        } else if (indexPath.row == 5) {
             NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
             [d removeObjectForKey:@"mpcDetailsTemplate"];
             [d removeObjectForKey:@"mpcStateTemplate"];

@@ -16,6 +16,8 @@
 @synthesize endTimestamp = _endTimestamp;
 @synthesize buttons = _buttons;
 @synthesize useListeningType = _useListeningType;
+@synthesize activityType = _activityType;
+@synthesize statusDisplayMode = _statusDisplayMode;
 
 @end
 
@@ -124,11 +126,15 @@ NSDictionary<NSString *, id> *MPCActivityConfigFromDefaults(void) {
     BOOL b2Enabled = b2Obj ? [defaults boolForKey:@"mpcButton2Enabled"] : NO;
     NSString *b2Label = [defaults objectForKey:@"mpcButton2Label"] ?: @"チャンネル";
     NSString *b2URL = [defaults objectForKey:@"mpcButton2URL"] ?: @"{channel_url}";
+    NSString *actType = [defaults objectForKey:@"mpcActivityType"] ?: (seek ? @"listening" : @"watching");
+    NSString *statusMode = [defaults objectForKey:@"mpcStatusDisplay"] ?: @"name";
 
     return @{
         @"detailsTemplate": details,
         @"stateTemplate": state,
         @"seekBar": @(seek),
+        @"activityType": actType,
+        @"statusDisplayMode": statusMode,
         @"buttons": @[
             @{@"enabled": @(b1Enabled), @"label": b1Label, @"url": b1URL},
             @{@"enabled": @(b2Enabled), @"label": b2Label, @"url": b2URL},
@@ -171,6 +177,19 @@ MPCActivity *MPCActivityFromUpdateWithConfig(MPCMediaUpdate *update, int64_t now
     activity.smallImage = update.playing ? @"play" : @"pause";
     activity.smallText = update.playing ? @"Playing" : @"Paused";
     activity.useListeningType = custom ? useSeekBar : NO;
+    activity.activityType = 3; // default Watching
+    activity.statusDisplayMode = @"name";
+    if (custom) {
+        NSString *t = [config objectForKey:@"activityType"];
+        if (![t isKindOfClass:NSString.class]) t = @"";
+        if ([t isEqualToString:@"playing"]) activity.activityType = 0;
+        else if ([t isEqualToString:@"listening"]) activity.activityType = 2;
+        else if ([t isEqualToString:@"watching"]) activity.activityType = 3;
+        else activity.activityType = useSeekBar ? 2 : 3;
+
+        NSString *sm = [config objectForKey:@"statusDisplayMode"];
+        activity.statusDisplayMode = [sm isKindOfClass:NSString.class] ? sm : @"name";
+    }
 
     if (isfinite(update.totalTime) && update.totalTime > 0 &&
         isfinite((double)positionMilliseconds) &&

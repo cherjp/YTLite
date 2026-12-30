@@ -565,7 +565,13 @@ static NSString *MPCPercentEncode(NSString *value) {
 
 - (discordpp::Activity)activityFor:(MPCActivity *)model {
     discordpp::Activity sdk{};
-    sdk.SetType(model.useListeningType ? discordpp::ActivityTypes::Listening : discordpp::ActivityTypes::Watching);
+    discordpp::ActivityTypes type = discordpp::ActivityTypes::Watching;
+    if (model.activityType == 0) type = discordpp::ActivityTypes::Playing;
+    else if (model.activityType == 2 || model.useListeningType) type = discordpp::ActivityTypes::Listening;
+    sdk.SetType(type);
+    if ([model.statusDisplayMode isEqualToString:@"details"]) sdk.SetStatusDisplayType(discordpp::StatusDisplayTypes::Details);
+    else if ([model.statusDisplayMode isEqualToString:@"state"]) sdk.SetStatusDisplayType(discordpp::StatusDisplayTypes::State);
+    else sdk.SetStatusDisplayType(discordpp::StatusDisplayTypes::Name);
     sdk.SetName("YouTube Plus");
     sdk.SetDetails(MPCC(model.details.length >= 2 ? model.details : @"Unknown video"));
     if (model.state.length) sdk.SetState(MPCC(model.state));
