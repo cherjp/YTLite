@@ -217,6 +217,7 @@ jobs:
                   'Payload/YouTube.app/Frameworks/VolumeBoostYT.dylib',
                   'Payload/YouTube.app/Frameworks/YTLite.dylib',
                   'Payload/YouTube.app/Frameworks/YTLiteMobileRPC.dylib',
+                  'Payload/YouTube.app/Frameworks/libswiftCompatibilitySpan.dylib',
               ])
               assert root_dylibs == allowed, f'unexpected Frameworks dylibs: {root_dylibs}'
               print('Frameworks dylibs are exactly:', root_dylibs)
