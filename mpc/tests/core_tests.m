@@ -86,11 +86,11 @@ int main(void) {
         NSDictionary *cfg = @{
             @"detailsTemplate": @"再生中: {title} ({current_time} / {total_time})",
             @"stateTemplate": @"ch: {channel}",
-            @"seekBar": @YES,
+            @"seekBar": @(YES),
             @"buttons": @[
-                @{@"enabled": @YES, @"label": @"動画を開く", @"url": @"{video_url}"},
-                @{@"enabled": @YES, @"label": @"チャンネル", @"url": @"{channel_url}"},
-                @{@"enabled": @YES, @"label": @"third", @"url": @"https://example.com/extra"},
+                @{@"enabled": @(YES), @"label": @"動画を開く", @"url": @"{video_url}"},
+                @{@"enabled": @(YES), @"label": @"チャンネル", @"url": @"{channel_url}"},
+                @{@"enabled": @(YES), @"label": @"third", @"url": @"https://example.com/extra"},
             ],
         };
         MPCActivity *custom = MPCActivityFromUpdateWithConfig(update, 100000, 42500, cfg, @"https://www.youtube.com/channel/UCabc123");
@@ -107,11 +107,11 @@ int main(void) {
         NSDictionary *btnCfg = @{
             @"detailsTemplate": @"{title}",
             @"stateTemplate": @"{channel}",
-            @"seekBar": @NO,
+            @"seekBar": @(NO),
             @"buttons": @[
-                @{@"enabled": @YES, @"label": @"Site", @"url": @"https://example.com/path?a=1"},
-                @{@"enabled": @YES, @"label": @"Bad", @"url": @"javascript:alert(1)"},
-                @{@"enabled": @NO, @"label": @"Off", @"url": @"https://example.com/off"},
+                @{@"enabled": @(YES), @"label": @"Site", @"url": @"https://example.com/path?a=1"},
+                @{@"enabled": @(YES), @"label": @"Bad", @"url": @"javascript:alert(1)"},
+                @{@"enabled": @(NO), @"label": @"Off", @"url": @"https://example.com/off"},
             ],
         };
         MPCActivity *btnAct = MPCActivityFromUpdateWithConfig(update, 100000, 42500, btnCfg, nil);

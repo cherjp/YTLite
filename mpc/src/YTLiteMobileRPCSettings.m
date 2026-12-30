@@ -158,7 +158,8 @@ static UIViewController *YPMCWindowRootController(void) {
 }
 
 - (void)editURLWithTitle:(NSString *)title key:(NSString *)key {
-    NSString *current = [NSUserDefaults.standardUserDefaults stringForKey:key] ?: (key.length == 0 ? @"" : [key hasPrefix:@"mpcButton1"] ? @"{video_url}" : @"{channel_url}"]);
+    NSString *fallback = [key hasPrefix:@"mpcButton1"] ? @"{video_url}" : @"{channel_url}";
+    NSString *current = [NSUserDefaults.standardUserDefaults stringForKey:key] ?: fallback;
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:title message:@"動画URL / チャンネルURL を選ぶか、カスタムURL（{video_url} 等のプレースホルダー可）を指定してください" preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     [sheet addAction:[UIAlertAction actionWithTitle:@"今再生中の動画の URL" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
