@@ -115,13 +115,6 @@ jobs:
             mpc/src/loader/MPTweakLoader.m -framework Foundation \
             -o MPTweakLoader.dylib
           file MPTweakLoader.dylib
-          "$THEOS/toolchain/linux/iphone/bin/clang" \
-            -target arm64-apple-ios15.1 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" \
-            -fobjc-arc -dynamiclib \
-            -install_name @rpath/YTAccessPatch.dylib \
-            mpc/src/accesspatch/YTAccessPatch.m -framework Foundation \
-            -o YTAccessPatch.dylib
-          file YTAccessPatch.dylib
 
       - name: Download Discord Social SDK
         shell: bash

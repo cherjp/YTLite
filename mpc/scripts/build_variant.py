@@ -116,7 +116,6 @@ def run_repack():
         "--replace-dylib", f"YTLite.dylib={yt_dlib}",
         "--replace-dylib", f"YTLiteMobileRPC.dylib={WORKSPACE}/YTLiteMobileRPC_new.dylib",
         "--replace-dylib", f"VolumeBoostYT.dylib={WORKSPACE}/VolumeBoostYT_new.dylib",
-        "--replace-dylib", f"YTAccessPatch.dylib={WORKSPACE}/YTAccessPatch.dylib",
         "--output", OUT_NAME,
         "--display-name", os.environ.get("DISPLAY_NAME", "YouTube"),
         "--bundle-id", os.environ.get("BUNDLE_ID", "com.google.ios.youtube"),
@@ -132,7 +131,7 @@ def run_repack():
         for ex in excludes:
             cmd += ["--remove-dylib", ex]
     else:
-        for keep in ("YTLite.dylib", "YTLiteMobileRPC.dylib", "VolumeBoostYT.dylib", "YTAccessPatch.dylib"):
+        for keep in ("YTLite.dylib", "YTLiteMobileRPC.dylib", "VolumeBoostYT.dylib"):
             cmd += ["--keep-only-dylib", keep]
 
     subprocess.run(cmd, check=True)
@@ -149,7 +148,6 @@ def verify_bundle(include_all, yt_dlib):
             "Payload/YouTube.app/Frameworks/YTLite.dylib",
             "Payload/YouTube.app/Frameworks/YTLiteMobileRPC.dylib",
             "Payload/YouTube.app/Frameworks/VolumeBoostYT.dylib",
-            "Payload/YouTube.app/Frameworks/YTAccessPatch.dylib",
             "Payload/YouTube.app/Frameworks/discord_partner_sdk.framework/discord_partner_sdk",
             "Payload/YouTube.app/Frameworks/CydiaSubstrate.framework/CydiaSubstrate",
         ]:
@@ -178,7 +176,6 @@ def verify_bundle(include_all, yt_dlib):
                 fw_prefix + "VolumeBoostYT.dylib",
                 fw_prefix + "YTLite.dylib",
                 fw_prefix + "YTLiteMobileRPC.dylib",
-                fw_prefix + "YTAccessPatch.dylib",
                 fw_prefix + "libswiftCompatibilitySpan.dylib",
             ])
             assert root_dylibs == allowed, f"unexpected Frameworks dylibs: {root_dylibs}"

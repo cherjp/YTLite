@@ -13,7 +13,7 @@ include $(THEOS)/makefiles/common.mk
 DISCORD_SDK_DIR ?= $(THEOS)/vendor/discord
 
 TWEAK_NAME = YTLiteMobileRPC
-$(TWEAK_NAME)_FILES = src/MPCUpdateParser.m src/MPCActivity.m src/MPCPhoneServer.m src/MPCDiscordClient.mm src/YTLiteMobileRPCSettings.m src/YTLiteMobileRPC.x
+$(TWEAK_NAME)_FILES = src/MPCUpdateParser.m src/MPCActivity.m src/MPCPhoneServer.m src/MPCDiscordClient.mm src/YTLiteMobileRPCSettings.m src/MPCAdBlock.m src/YTLiteMobileRPC.x
 $(TWEAK_NAME)_FRAMEWORKS = UIKit Foundation Security
 $(TWEAK_NAME)_CFLAGS = -fobjc-arc -fblocks -Wno-deprecated-declarations -Iinclude
 $(TWEAK_NAME)_OBJCFLAGS = -fobjc-arc -fblocks -Wno-deprecated-declarations -Iinclude

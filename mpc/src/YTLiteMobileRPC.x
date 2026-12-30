@@ -14,6 +14,7 @@ static NSString *const kMPCLegacySuite = @"com.dvntm.ytlite";
 
 extern void YPMCPresentMobileRPCSettings(void);
 extern void MPCLogMessage(NSString *message);
+extern void MPCInstallAdBlockHooks(void);
 
 static NSString *MPCDiscordURLScheme(void) {
     return @"discord-config_token";
@@ -429,6 +430,7 @@ static void HookSceneOpenURL(id self, SEL _cmd, UIScene *scene, NSSet<UIOpenURLC
 
 __attribute__((constructor)) static void mpc_install_runtime_hooks(void) {
     MPCLogMessage(@"YTLiteMobileRPC runtime ctor start (Substrate-independent hooks)");
+    MPCInstallAdBlockHooks();
     Class rpc = NSClassFromString(@"YTPDiscordRPC");
     MPCConfigureExistingRPC();
 
