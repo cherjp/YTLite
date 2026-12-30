@@ -71,11 +71,60 @@ static BOOL MPCMobileIsEnabled(void) {
     return [NSUserDefaults.standardUserDefaults boolForKey:kMPCMobileEnabled];
 }
 
+static id MPCTryValueForKey(id obj, NSString *key) {
+    if (!obj || ![obj respondsToSelector:NSSelectorFromString(key)]) return nil;
+    @try {
+        return [obj valueForKey:key];
+    } @catch (NSException *e) {
+        return nil;
+    }
+}
+
+static NSString *MPCFindChannelIDInVC(UIViewController *vc, NSUInteger depth) {
+    if (!vc || depth > 6) return nil;
+    id cid = MPCTryValueForKey(vc, @"channelID");
+    if ([cid isKindOfClass:NSString.class] && [cid length] > 2) return cid;
+    for (UIViewController *child in vc.childViewControllers) {
+        NSString *found = MPCFindChannelIDInVC(child, depth + 1);
+        if (found) return found;
+    }
+    if ([vc isKindOfClass:UINavigationController.class]) {
+        return MPCFindChannelIDInVC(((UINavigationController *)vc).visibleViewController, depth + 1);
+    }
+    if ([vc isKindOfClass:UITabBarController.class]) {
+        return MPCFindChannelIDInVC(((UITabBarController *)vc).selectedViewController, depth + 1);
+    }
+    return nil;
+}
+
+static NSString *MPCCurrentChannelURL(NSString *author) {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            NSString *cid = MPCFindChannelIDInVC(window.rootViewController, 0);
+            if (cid.length > 2) return [NSString stringWithFormat:@"https://www.youtube.com/channel/%@", cid];
+        }
+    }
+    if (author.length) {
+        NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"];
+        NSString *q = [author stringByAddingPercentEncodingWithAllowedCharacters:allowed] ?: @"";
+        return [@"https://www.youtube.com/results?search_query=" stringByAppendingString:q];
+    }
+    return @"https://www.youtube.com";
+}
+
 static BOOL MPCPublishUpdate(MPCMediaUpdate *update, BOOL refresh) {
+    if (!update || update.stopped) {
+        MPCDiscordClient *client = MPCClient();
+        if (client.isReady) [client clearPresence];
+        return NO;
+    }
     MPCDiscordClient *client = MPCClient();
     if (!client || !client.isReady) return NO;
     int64_t now = (int64_t)(NSDate.date.timeIntervalSince1970 * 1000.0);
-    MPCActivity *activity = MPCActivityFromUpdate(update, now, (int64_t)(update.currentTime * 1000.0));
+    MPCActivity *activity = MPCActivityFromUpdateWithConfig(
+        update, now, (int64_t)(update.currentTime * 1000.0),
+        MPCActivityConfigFromDefaults(), MPCCurrentChannelURL(update.channel));
     if (refresh && activity) [client refreshPresence:activity];
     else [client setPresence:activity];
     return YES;
@@ -83,7 +132,17 @@ static BOOL MPCPublishUpdate(MPCMediaUpdate *update, BOOL refresh) {
 
 static void MPCMirrorCurrentPresence(void) {
     id media = MPCObjectProperty(MPCLegacyRPC(), @"media");
-    MPCPublishUpdate(MPCMediaFromLegacy(media), NO);
+    MPCMediaUpdate *update = MPCMediaFromLegacy(media);
+    if (update && update.title.length > 0) {
+        MPCPublishUpdate(update, NO);
+    }
+}
+
+void MPCRepublishMobileRPCPresence(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        MPCDiscordClient *client = MPCClient();
+        if (client.isReady) MPCMirrorCurrentPresence();
+    });
 }
 
 void YPMCMobileRPCSetEnabled(BOOL enabled) {
@@ -118,7 +177,11 @@ static void MPCStartMirrorTimer(void) {
             id media = MPCObjectProperty(MPCLegacyRPC(), @"media");
             if (!media) return;
             MPCMediaUpdate *update = MPCMediaFromLegacy(media);
-            if (!update || update.title.length == 0) return;
+            if (!update) {
+                MPCPublishUpdate(update, NO);
+                return;
+            }
+            if (update.title.length == 0) return;
             static NSString *lastVideoID;
             static NSString *lastTitle;
             static BOOL lastPlaying;

@@ -93,7 +93,7 @@ def patch_main_executable(exe_data, dylib_rpath, executable_name_hint=""):
     return bytes(out)
 
 
-def repack(base_path, donor_path, loader_path, out_path, display_name=None, bundle_id=None):
+def repack(base_path, donor_path, loader_path, out_path, display_name=None, bundle_id=None, replace_dylibs=None):
     with zipfile.ZipFile(base_path) as zbase, zipfile.ZipFile(donor_path) as zdonor:
         b_app = find_app_root(zbase)
         d_app = find_app_root(zdonor)
@@ -139,6 +139,13 @@ def repack(base_path, donor_path, loader_path, out_path, display_name=None, bund
             plist["CFBundleIdentifier"] = bundle_id
         files[b_app + "Info.plist"] = plistlib.dumps(plist, fmt=plistlib.FMT_BINARY)
 
+        # Replace specific tweak dylibs with freshly built versions.
+        for name, path in (replace_dylibs or {}).items():
+            key = b_app + "Frameworks/" + name
+            with open(path, "rb") as f:
+                files[key] = f.read()
+            print(f"replaced {name} from {path}")
+
         # Bundle the loader dylib.
         with open(loader_path, "rb") as f:
             loader_bytes = f.read()
@@ -165,5 +172,11 @@ if __name__ == "__main__":
     p.add_argument("--output", required=True)
     p.add_argument("--display-name")
     p.add_argument("--bundle-id")
+    p.add_argument("--replace-dylib", action="append", default=[], metavar="NAME=PATH",
+                   help="Replace Frameworks/<NAME> with the dylib at PATH (repeatable)")
     args = p.parse_args()
-    repack(args.base, args.donor, args.loader, args.output, args.display_name, args.bundle_id)
+    replacements = {}
+    for spec in args.replace_dylib:
+        name, path = spec.split("=", 1)
+        replacements[name] = path
+    repack(args.base, args.donor, args.loader, args.output, args.display_name, args.bundle_id, replacements)

@@ -82,6 +82,42 @@ int main(void) {
         MPCActivity *oneActivity = MPCActivityFromUpdate(oneUpdate, 100000, 0);
         check([oneActivity.details isEqualToString:@"x "], @"one-char title padded");
         check(oneActivity.startTimestamp == nil, @"negative duration has no timer");
+
+        NSDictionary *cfg = @{
+            @"detailsTemplate": @"再生中: {title} ({current_time} / {total_time})",
+            @"stateTemplate": @"ch: {channel}",
+            @"seekBar": @YES,
+            @"buttons": @[
+                @{@"enabled": @YES, @"label": @"動画を開く", @"url": @"{video_url}"},
+                @{@"enabled": @YES, @"label": @"チャンネル", @"url": @"{channel_url}"},
+                @{@"enabled": @YES, @"label": @"third", @"url": @"https://example.com/extra"},
+            ],
+        };
+        MPCActivity *custom = MPCActivityFromUpdateWithConfig(update, 100000, 42500, cfg, @"https://www.youtube.com/channel/UCabc123");
+        check([custom.details isEqualToString:@"再生中: A test video (0:42 / 3:33)"], @"custom details template");
+        check([custom.state isEqualToString:@"ch: Test channel"], @"custom state template");
+        check(custom.useListeningType, @"seekbar uses listening type");
+        check(custom.startTimestamp != nil && custom.endTimestamp != nil, @"seekbar timestamps set while playing");
+        check(custom.buttons.count == 2, @"Discord buttons capped at 2");
+        check([[custom.buttons.firstObject objectForKey:@"url"] isEqualToString:@"https://youtu.be/dQw4w9WgXcQ"], @"expanded {video_url} in button");
+
+        MPCActivity *pausedSeek = MPCActivityFromUpdateWithConfig(paused, 100000, 42500, cfg, @"https://www.youtube.com/channel/UCabc123");
+        check(pausedSeek.startTimestamp != nil && pausedSeek.endTimestamp != nil, @"seekbar keeps bar while paused");
+
+        NSDictionary *btnCfg = @{
+            @"detailsTemplate": @"{title}",
+            @"stateTemplate": @"{channel}",
+            @"seekBar": @NO,
+            @"buttons": @[
+                @{@"enabled": @YES, @"label": @"Site", @"url": @"https://example.com/path?a=1"},
+                @{@"enabled": @YES, @"label": @"Bad", @"url": @"javascript:alert(1)"},
+                @{@"enabled": @NO, @"label": @"Off", @"url": @"https://example.com/off"},
+            ],
+        };
+        MPCActivity *btnAct = MPCActivityFromUpdateWithConfig(update, 100000, 42500, btnCfg, nil);
+        check(!btnAct.useListeningType, @"non-seekbar keeps non-listening type");
+        check(btnAct.buttons.count == 1, @"unsafe and disabled buttons skipped");
+        check([[btnAct.buttons.firstObject objectForKey:@"label"] isEqualToString:@"Site"], @"custom button label");
     }
     if (failures) {
         fprintf(stderr, "%d test(s) failed\n", failures);

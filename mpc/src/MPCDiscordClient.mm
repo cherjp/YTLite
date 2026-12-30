@@ -557,14 +557,23 @@ static NSString *MPCPercentEncode(NSString *value) {
     return NSThread.isMainThread && _ready && self.hasSession;
 }
 
+- (BOOL)isSafeDiscordURL:(NSString *)value {
+    if (![value isKindOfClass:NSString.class] || value.length == 0) return NO;
+    NSString *s = value.lowercaseString;
+    return [s hasPrefix:@"https://"] || [s hasPrefix:@"http://"];
+}
+
 - (discordpp::Activity)activityFor:(MPCActivity *)model {
     discordpp::Activity sdk{};
-    sdk.SetType(discordpp::ActivityTypes::Watching);
+    sdk.SetType(model.useListeningType ? discordpp::ActivityTypes::Listening : discordpp::ActivityTypes::Watching);
     sdk.SetName("YouTube Plus");
     sdk.SetDetails(MPCC(model.details.length >= 2 ? model.details : @"Unknown video"));
     if (model.state.length) sdk.SetState(MPCC(model.state));
+    if ([self isSafeDiscordURL:model.detailsURL] && model.detailsURL.length <= 240) sdk.SetDetailsUrl(MPCC(model.detailsURL));
+    if ([self isSafeDiscordURL:model.stateURL] && model.stateURL.length <= 240) sdk.SetStateUrl(MPCC(model.stateURL));
     discordpp::ActivityAssets assets{};
     assets.SetLargeImage(MPCC(model.largeImage.length ? model.largeImage : @"youtube_logo"));
+    if ([self isSafeDiscordURL:model.largeUrl] && model.largeUrl.length <= 240) assets.SetLargeUrl(MPCC(model.largeUrl));
     if (model.largeText.length) assets.SetLargeText(MPCC(model.largeText));
     assets.SetSmallImage(MPCC([model.smallImage isEqualToString:@"play"] ? @"play" : @"pause"));
     assets.SetSmallText(MPCC([model.smallImage isEqualToString:@"play"] ? @"Playing" : @"Paused"));

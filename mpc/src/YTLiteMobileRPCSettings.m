@@ -6,6 +6,13 @@ NS_ASSUME_NONNULL_BEGIN
 static NSString *const kYPMobileRPCEnabled = @"mpcLocalEnabled";
 
 extern void YPMCMobileRPCSetEnabled(BOOL enabled);
+extern void MPCLogMessage(NSString *message);
+extern void MPCRepublishMobileRPCPresence(void);
+
+static BOOL YPMCReadBool(NSString *key, BOOL defaultValue) {
+    id v = [NSUserDefaults.standardUserDefaults objectForKey:key];
+    return v ? [NSUserDefaults.standardUserDefaults boolForKey:key] : defaultValue;
+}
 
 static NSString *YPMCStatusText(MPCDiscordClient *client) {
     if (!client) return @"Discord Application ID が設定されていません";
@@ -19,7 +26,6 @@ static NSString *YPMCStatusText(MPCDiscordClient *client) {
 }
 
 static NSString *YPCMObtainOverlayScheme(void) {
-    // Replaced with the numeric Application ID by scripts/configure-discord.py.
     return @"discord-config_token";
 }
 
@@ -40,12 +46,13 @@ static UIViewController *YPMCWindowRootController(void) {
     return root;
 }
 
-extern void MPCLogMessage(NSString *message);
-
 @interface YTLiteMobileRPCSettingsController : UITableViewController
 @property (nonatomic, strong) UISwitch *displaySwitch;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, weak) UITableViewCell *statusCell;
+@property (nonatomic, strong) UISwitch *seekBarSwitch;
+@property (nonatomic, strong) UISwitch *btn1Switch;
+@property (nonatomic, strong) UISwitch *btn2Switch;
 @end
 
 @implementation YTLiteMobileRPCSettingsController
@@ -61,6 +68,21 @@ extern void MPCLogMessage(NSString *message);
     self.displaySwitch = [UISwitch new];
     self.displaySwitch.on = [NSUserDefaults.standardUserDefaults boolForKey:kYPMobileRPCEnabled];
     [self.displaySwitch addTarget:self action:@selector(displayChanged:) forControlEvents:UIControlEventValueChanged];
+
+    self.seekBarSwitch = [UISwitch new];
+    self.seekBarSwitch.on = YPMCReadBool(@"mpcSeekBarEnabled", YES);
+    [self.seekBarSwitch addTarget:self action:@selector(seekBarChanged:) forControlEvents:UIControlEventValueChanged];
+
+    self.btn1Switch = [UISwitch new];
+    self.btn1Switch.on = YPMCReadBool(@"mpcButton1Enabled", YES);
+    self.btn1Switch.tag = 1;
+    [self.btn1Switch addTarget:self action:@selector(buttonSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+
+    self.btn2Switch = [UISwitch new];
+    self.btn2Switch.on = YPMCReadBool(@"mpcButton2Enabled", NO);
+    self.btn2Switch.tag = 2;
+    [self.btn2Switch addTarget:self action:@selector(buttonSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+
     self.statusLabel = [UILabel new];
     self.statusLabel.numberOfLines = 0;
     self.statusLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
@@ -82,15 +104,21 @@ extern void MPCLogMessage(NSString *message);
 
 - (void)displayChanged:(UISwitch *)sender {
     BOOL on = sender.isOn;
-    MPCLogMessage([NSString stringWithFormat:@"displayChanged(%d)", on]);
-    // Do the work after the switch's event handler returns. Calling back into the
-    // table view (reloadSections) synchronously from here could deadlock UIKit.
     dispatch_async(dispatch_get_main_queue(), ^{
         YPMCMobileRPCSetEnabled(on);
-        MPCLogMessage(@"displayChanged: SetEnabled returned");
         [self refreshStatus];
-        MPCLogMessage(@"displayChanged: done");
     });
+}
+
+- (void)seekBarChanged:(UISwitch *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.isOn forKey:@"mpcSeekBarEnabled"];
+    MPCRepublishMobileRPCPresence();
+}
+
+- (void)buttonSwitchChanged:(UISwitch *)sender {
+    NSString *key = sender.tag == 2 ? @"mpcButton2Enabled" : @"mpcButton1Enabled";
+    [NSUserDefaults.standardUserDefaults setBool:sender.isOn forKey:key];
+    MPCRepublishMobileRPCPresence();
 }
 
 - (void)refreshStatus {
@@ -103,7 +131,55 @@ extern void MPCLogMessage(NSString *message);
 - (void)showTitle:(NSString *)title message:(NSString *)message {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    alert.popoverPresentationController.sourceView = self.view;
+    alert.popoverPresentationController.sourceRect = self.view.bounds;
     [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)editTextWithTitle:(NSString *)title initial:(NSString *)initial placeholder:(NSString *)placeholder key:(NSString *)key {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:nil preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.text = initial;
+        tf.placeholder = placeholder;
+        tf.autocorrectionType = UITextAutocorrectionTypeNo;
+    }];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"キャンセル" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *text = alert.textFields.firstObject.text ?: @"";
+        if (text.length) [NSUserDefaults.standardUserDefaults setObject:text forKey:key];
+        else [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+        MPCRepublishMobileRPCPresence();
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf.tableView reloadData]; });
+    }]];
+    alert.popoverPresentationController.sourceView = self.view;
+    alert.popoverPresentationController.sourceRect = self.view.bounds;
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)editURLWithTitle:(NSString *)title key:(NSString *)key {
+    NSString *current = [NSUserDefaults.standardUserDefaults stringForKey:key] ?: (key.length == 0 ? @"" : [key hasPrefix:@"mpcButton1"] ? @"{video_url}" : @"{channel_url}"]);
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:title message:@"動画URL / チャンネルURL を選ぶか、カスタムURL（{video_url} 等のプレースホルダー可）を指定してください" preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction actionWithTitle:@"今再生中の動画の URL" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [NSUserDefaults.standardUserDefaults setObject:@"{video_url}" forKey:key];
+        MPCRepublishMobileRPCPresence();
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf.tableView reloadData]; });
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"チャンネルの URL" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [NSUserDefaults.standardUserDefaults setObject:@"{channel_url}" forKey:key];
+        MPCRepublishMobileRPCPresence();
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf.tableView reloadData]; });
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"カスタム URL を入力…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self editTextWithTitle:@"カスタム URL" initial:[current isEqualToString:@"{video_url}"] || [current isEqualToString:@"{channel_url}"] ? @"" : current placeholder:@"https://example.com/..." key:key];
+        });
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"キャンセル" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = self.view.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)connectTapped {
@@ -112,9 +188,7 @@ extern void MPCLogMessage(NSString *message);
         [self showTitle:@"Discord 未設定" message:@"このビルドには Discord Application ID が含まれていません。"];
         return;
     }
-    if (client.isAuthorizing) return; // Ignore repeated taps while Discord's sheet is open.
-    // Use Safari (external browser) instead of the in-app ASWebAuthenticationSession,
-    // which YTLite's login workaround closes. The URL is also copied to the pasteboard.
+    if (client.isAuthorizing) return;
     [client beginExternalAuthorizationWithCompletion:^(NSString *error) {
         [self refreshStatus];
         if (error) [self showTitle:@"Discord と連携できません" message:error];
@@ -132,30 +206,44 @@ extern void MPCLogMessage(NSString *message);
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    (void)tableView;
-    return 2;
+    return 5;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    (void)tableView;
-    return section == 0 ? 2 : 2;
+    switch (section) {
+        case 0: return 2;
+        case 1: return 2;
+        case 2: return 4;
+        default: return 3;
+    }
 }
 
 - (nullable NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    (void)tableView;
-    return section == 0 ? @"表示" : @"Discord アカウント";
+    switch (section) {
+        case 0: return @"表示";
+        case 1: return @"Discord アカウント";
+        case 2: return @"Details / State / シークバー";
+        case 3: return @"ボタン 1";
+        default: return @"ボタン 2";
+    }
 }
 
 - (nullable NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    (void)tableView;
-    NSString *base;
-    if (section == 0) {
-        base = @"有効にすると YTLite の視聴情報をこの iPhone から直接 Discord に送ります。PC 上の RPC アプリや同じ Wi-Fi は不要です。";
-        NSString *log = [NSUserDefaults.standardUserDefaults stringForKey:@"mpcDebugLog"] ?: @"";
-        return [base stringByAppendingFormat:@"\n\n--- Debug Log ---\n%@", log];
+    switch (section) {
+        case 0: {
+            NSString *base = @"有効にすると YTLite の視聴情報をこの iPhone から直接 Discord に送ります。";
+            NSString *log = [NSUserDefaults.standardUserDefaults stringForKey:@"mpcDebugLog"] ?: @"";
+            return [base stringByAppendingFormat:@"\n\n--- Debug Log ---\n%@", log];
+        }
+        case 1:
+            return @"初回のみ Safari で Discord の認可を行います。トークンはこのアプリの Keychain にのみ保存されます。";
+        case 2:
+            return @"初期値は従来の表示（Details = {title}, State = {channel}）です。シークバーを ON にすると Discord のシークバーが出る Listening 形式で送ります。使える記号: {title}, {channel}, {video_id}, {video_url}, {channel_url}, {current_time}, {total_time}, {remaining_time}, {time}";
+        case 3:
+        case 4:
+            return @"Discord のボタンは最大2個まで表示されます。URL は {video_url}（動画）・{channel_url}（チャンネル）・任意の https:// URL（プレースホルダー併用可）を指定できます。";
     }
-    base = @"初回のみ Discord の認可が必要です。トークンはこのアプリの Keychain にのみ保存され、HTTP 応答には含まれません。";
-    return base;
+    return nil;
 }
 
 - (UITableViewCell *)cellWithStyle:(UITableViewCellStyle)style {
@@ -176,41 +264,129 @@ extern void MPCLogMessage(NSString *message);
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (indexPath.section == 0 && indexPath.row == 0) {
-        UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleDefault];
-        cell.textLabel.text = @"YouTube Plus の視聴状態を Discord に表示";
-        cell.accessoryView = self.displaySwitch;
-        return cell;
-    }
     if (indexPath.section == 0) {
+        if (indexPath.row == 0) {
+            UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleDefault];
+            cell.textLabel.text = @"YouTube Plus の視聴状態を Discord に表示";
+            cell.accessoryView = self.displaySwitch;
+            return cell;
+        }
         UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
         cell.textLabel.text = @"Discord 接続状態";
         cell.detailTextLabel.text = YPMCStatusText(YPMobileDiscordClient());
         self.statusCell = cell;
         return cell;
     }
-    if (indexPath.row == 0) {
+    if (indexPath.section == 1) {
         UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
-        cell.textLabel.text = @"Discord と連携";
-        cell.detailTextLabel.text = @"Discord アプリまたはブラウザで認可します（初回のみ）";
-        MPCDiscordClient *client = YPMobileDiscordClient();
-        BOOL busy = client.isAuthorizing;
-        cell.selectionStyle = busy ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleDefault;
-        cell.accessoryType = busy ? UITableViewCellAccessoryNone : UITableViewCellAccessoryDisclosureIndicator;
+        if (indexPath.row == 0) {
+            cell.textLabel.text = @"Discord と連携";
+            cell.detailTextLabel.text = @"Safari で Discord の認可画面を開きます";
+            MPCDiscordClient *client = YPMobileDiscordClient();
+            BOOL busy = client.isAuthorizing;
+            cell.selectionStyle = busy ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleDefault;
+            cell.accessoryType = busy ? UITableViewCellAccessoryNone : UITableViewCellAccessoryDisclosureIndicator;
+        } else {
+            cell.textLabel.text = @"連携を解除する";
+            cell.textLabel.textColor = UIColor.systemRedColor;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        }
         return cell;
     }
-    UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleDefault];
-    cell.textLabel.text = @"連携を解除する";
-    cell.textLabel.textColor = UIColor.systemRedColor;
+    if (indexPath.section == 2) {
+        NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+        if (indexPath.row == 0) {
+            UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
+            cell.textLabel.text = @"Details のテンプレート";
+            cell.detailTextLabel.text = [d stringForKey:@"mpcDetailsTemplate"] ?: @"{title}";
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            return cell;
+        }
+        if (indexPath.row == 1) {
+            UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
+            cell.textLabel.text = @"State のテンプレート";
+            cell.detailTextLabel.text = [d stringForKey:@"mpcStateTemplate"] ?: @"{channel}";
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            return cell;
+        }
+        if (indexPath.row == 2) {
+            UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleDefault];
+            cell.textLabel.text = @"シークバーを表示（Listening 表示）";
+            self.seekBarSwitch.on = YPMCReadBool(@"mpcSeekBarEnabled", YES);
+            cell.accessoryView = self.seekBarSwitch;
+            return cell;
+        }
+        UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleDefault];
+        cell.textLabel.text = @"Details / State をデフォルトに戻す";
+        cell.textLabel.textAlignment = NSTextAlignmentCenter;
+        cell.textLabel.textColor = UIColor.systemBlueColor;
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        return cell;
+    }
+
+    BOOL isSecond = (indexPath.section == 4);
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    if (indexPath.row == 0) {
+        UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleDefault];
+        cell.textLabel.text = isSecond ? @"ボタン2を表示" : @"ボタン1を表示";
+        UISwitch *sw = isSecond ? self.btn2Switch : self.btn1Switch;
+        sw.on = isSecond ? YPMCReadBool(@"mpcButton2Enabled", NO) : YPMCReadBool(@"mpcButton1Enabled", YES);
+        cell.accessoryView = sw;
+        return cell;
+    }
+    if (indexPath.row == 1) {
+        UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
+        cell.textLabel.text = @"ラベル";
+        NSString *label = [d stringForKey:isSecond ? @"mpcButton2Label" : @"mpcButton1Label"];
+        cell.detailTextLabel.text = label ?: (isSecond ? @"チャンネル" : @"Watch on YouTube");
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
+    UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
+    cell.textLabel.text = @"URL";
+    NSString *url = [d stringForKey:isSecond ? @"mpcButton2URL" : @"mpcButton1URL"];
+    cell.detailTextLabel.text = url ?: (isSecond ? @"{channel_url}" : @"{video_url}");
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     return cell;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.section != 1) return;
-    if (indexPath.row == 0) [self connectTapped];
-    else [self signOutTapped];
+    if (indexPath.section == 1) {
+        if (indexPath.row == 0) [self connectTapped];
+        else [self signOutTapped];
+        return;
+    }
+    if (indexPath.section == 2) {
+        if (indexPath.row == 0) {
+            NSString *cur = [NSUserDefaults.standardUserDefaults stringForKey:@"mpcDetailsTemplate"] ?: @"{title}";
+            [self editTextWithTitle:@"Details のテンプレート" initial:cur placeholder:@"{title}" key:@"mpcDetailsTemplate"];
+        } else if (indexPath.row == 1) {
+            NSString *cur = [NSUserDefaults.standardUserDefaults stringForKey:@"mpcStateTemplate"] ?: @"{channel}";
+            [self editTextWithTitle:@"State のテンプレート" initial:cur placeholder:@"{channel}" key:@"mpcStateTemplate"];
+        } else if (indexPath.row == 3) {
+            NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+            [d removeObjectForKey:@"mpcDetailsTemplate"];
+            [d removeObjectForKey:@"mpcStateTemplate"];
+            MPCRepublishMobileRPCPresence();
+            dispatch_async(dispatch_get_main_queue(), ^{ [self.tableView reloadData]; });
+        }
+        return;
+    }
+    if (indexPath.section == 3 || indexPath.section == 4) {
+        BOOL second = (indexPath.section == 4);
+        if (indexPath.row == 1) {
+            NSString *key = second ? @"mpcButton2Label" : @"mpcButton1Label";
+            NSString *cur = [NSUserDefaults.standardUserDefaults stringForKey:key] ?: (second ? @"チャンネル" : @"Watch on YouTube");
+            [self editTextWithTitle:@"ボタンのラベル" initial:cur placeholder:@"Watch on YouTube" key:key];
+        } else if (indexPath.row == 2) {
+            [self editURLWithTitle:@"ボタンの URL" key:(second ? @"mpcButton2URL" : @"mpcButton1URL")];
+        }
+    }
 }
 
 @end

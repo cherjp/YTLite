@@ -9,28 +9,48 @@ NS_ASSUME_NONNULL_BEGIN
 @private
     NSString *_details;
     NSString *_state;
+    NSString *_detailsURL;
+    NSString *_stateURL;
     NSString *_largeImage;
+    NSString *_largeUrl;
     NSString *_largeText;
     NSString *_smallImage;
     NSString *_smallText;
     NSNumber *_startTimestamp;
     NSNumber *_endTimestamp;
     NSArray *_buttons;
+    BOOL _useListeningType;
 }
 @property (nonatomic, copy) NSString *details;
 @property (nonatomic, copy) NSString *state;
+@property (nonatomic, copy, nullable) NSString *detailsURL;
+@property (nonatomic, copy, nullable) NSString *stateURL;
 @property (nonatomic, copy) NSString *largeImage;
+@property (nonatomic, copy, nullable) NSString *largeUrl;
 @property (nonatomic, copy) NSString *largeText;
 @property (nonatomic, copy) NSString *smallImage;
 @property (nonatomic, copy) NSString *smallText;
 @property (nonatomic, strong, nullable) NSNumber *startTimestamp;
 @property (nonatomic, strong, nullable) NSNumber *endTimestamp;
 @property (nonatomic, copy) NSArray<NSDictionary<NSString *, NSString *> *> *buttons;
+/// YES renders the activity as Listening so Discord shows a seekbar.
+@property (nonatomic, assign) BOOL useListeningType;
 @end
 
-/// Builds the same default Watching activity as YTPlus-Discord-RPC.
-/// Returns nil for a stopped update, which should clear presence instead.
-/// `now` and `position` are in milliseconds so a seek does not move the clock.
+/// Builds the legacy default Watching activity (used by core tests / fallback).
 FOUNDATION_EXPORT MPCActivity * _Nullable MPCActivityFromUpdate(MPCMediaUpdate *update, int64_t nowMilliseconds, int64_t positionMilliseconds);
+
+/// Builds an Activity with custom templates, seekbar and button settings.
+/// `config == nil` falls back to the legacy default behavior.
+FOUNDATION_EXPORT MPCActivity * _Nullable MPCActivityFromUpdateWithConfig(
+    MPCMediaUpdate *update,
+    int64_t nowMilliseconds,
+    int64_t positionMilliseconds,
+    NSDictionary<NSString *, id> * _Nullable config,
+    NSString * _Nullable channelURL);
+
+/// Reads user settings from NSUserDefaults with current defaults:
+/// Details `{title}`, State `{channel}`, seekBar YES, Button 1 enabled.
+FOUNDATION_EXPORT NSDictionary<NSString *, id> *MPCActivityConfigFromDefaults(void);
 
 NS_ASSUME_NONNULL_END
