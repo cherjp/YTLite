@@ -208,6 +208,10 @@ if __name__ == "__main__":
     p.add_argument("--replace-bundle", action="append", default=[], metavar="NAME=DIR",
                    help="Replace app-root bundle NAME with contents of directory DIR")
     args = p.parse_args()
+    replacements = {}
+    for spec in args.replace_dylib:
+        name, path = spec.split("=", 1)
+        replacements[name] = path
     bundles = {}
     for spec in args.replace_bundle:
         name, path = spec.split("=", 1)
