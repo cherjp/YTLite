@@ -218,7 +218,7 @@ static UIViewController *YPMCWindowRootController(void) {
     switch (section) {
         case 0: return 2;
         case 1: return 2;
-        case 2: return 7;
+        case 2: return 8;
         default: return 3;
     }
 }
@@ -227,7 +227,7 @@ static UIViewController *YPMCWindowRootController(void) {
     switch (section) {
         case 0: return @"表示";
         case 1: return @"Discord アカウント";
-        case 2: return @"Details / State / シークバー";
+        case 2: return @"名前・Details / State / シークバー";
         case 3: return @"ボタン 1";
         default: return @"ボタン 2";
     }
@@ -243,7 +243,7 @@ static UIViewController *YPMCWindowRootController(void) {
         case 1:
             return @"初回のみ Safari で Discord の認可を行います。トークンはこのアプリの Keychain にのみ保存されます。";
         case 2:
-            return @"カードの表示は上から Details(1行目)・State(2行目)・Large Image Text(3行目) です。3行目を空欄で保存すると非表示にできます。使える記号: {title}, {channel}, {video_url}, {channel_url}, {current_time}, {total_time}, {time}";
+            return @"カードの上から「アプリ名・Details(1行目)・State(2行目)・Large Image Text(3行目)」の順に並びます。3行目は空欄保存で非表示にできます。アプリ名を変えても Discord 側のアプリ名に戻る場合は Developer Portal の Name を変更してください。";
         case 3:
         case 4:
             return @"Discord のボタンは最大2個まで表示されます。URL は {video_url}（動画）・{channel_url}（チャンネル）・任意の https:// URL（プレースホルダー併用可）を指定できます。";
@@ -302,21 +302,29 @@ static UIViewController *YPMCWindowRootController(void) {
         NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
         if (indexPath.row == 0) {
             UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
-            cell.textLabel.text = @"Details のテンプレート";
-            cell.detailTextLabel.text = [d stringForKey:@"mpcDetailsTemplate"] ?: @"{title}";
+            cell.textLabel.text = @"アプリ名（上部の名前）";
+            cell.detailTextLabel.text = [d stringForKey:@"mpcActivityName"] ?: @"YouTube Plus";
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             return cell;
         }
         if (indexPath.row == 1) {
             UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
-            cell.textLabel.text = @"State のテンプレート";
-            cell.detailTextLabel.text = [d stringForKey:@"mpcStateTemplate"] ?: @"{channel}";
+            cell.textLabel.text = @"Details のテンプレート（1行目）";
+            cell.detailTextLabel.text = [d stringForKey:@"mpcDetailsTemplate"] ?: @"{title}";
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             return cell;
         }
         if (indexPath.row == 2) {
+            UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
+            cell.textLabel.text = @"State のテンプレート（2行目）";
+            cell.detailTextLabel.text = [d stringForKey:@"mpcStateTemplate"] ?: @"{channel}";
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            return cell;
+        }
+        if (indexPath.row == 3) {
             UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
             cell.textLabel.text = @"3行目（Large Image Text）";
             id lt = [d objectForKey:@"mpcLargeTextTemplate"];
@@ -327,7 +335,7 @@ static UIViewController *YPMCWindowRootController(void) {
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             return cell;
         }
-        if (indexPath.row == 2) {
+        if (indexPath.row == 4) {
             UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
             cell.textLabel.text = @"ステータスの種類";
             NSString *t = [d stringForKey:@"mpcActivityType"];
@@ -339,32 +347,31 @@ static UIViewController *YPMCWindowRootController(void) {
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             return cell;
         }
-        if (indexPath.row == 4) {
+        if (indexPath.row == 5) {
             UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleDefault];
             cell.textLabel.text = @"シークバーを表示";
             self.seekBarSwitch.on = YPMCReadBool(@"mpcSeekBarEnabled", YES);
             cell.accessoryView = self.seekBarSwitch;
             return cell;
         }
-        if (indexPath.row == 5) {
+        if (indexPath.row == 6) {
             UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleSubtitle];
             cell.textLabel.text = @"ステータス欄の表示テキスト";
             NSString *sm = [d stringForKey:@"mpcStatusDisplay"] ?: @"name";
-            if ([sm isEqualToString:@"details"]) cell.detailTextLabel.text = @"Details（Details のテンプレート）";
-            else if ([sm isEqualToString:@"state"]) cell.detailTextLabel.text = @"State（State のテンプレート）";
-            else cell.detailTextLabel.text = @"アプリ名（YouTube Plus）";
+            if ([sm isEqualToString:@"details"]) cell.detailTextLabel.text = @"Details（1行目のテンプレート）";
+            else if ([sm isEqualToString:@"state"]) cell.detailTextLabel.text = @"State（2行目のテンプレート）";
+            else cell.detailTextLabel.text = @"アプリ名（上部の名前と同じ）";
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             return cell;
         }
         UITableViewCell *cell = [self cellWithStyle:UITableViewCellStyleDefault];
-        cell.textLabel.text = @"テンプレートをデフォルトに戻す";
+        cell.textLabel.text = @"名前・テンプレートをデフォルトに戻す";
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
         cell.textLabel.textColor = UIColor.systemBlueColor;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         return cell;
     }
-
     BOOL isSecond = (indexPath.section == 4);
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     if (indexPath.row == 0) {
@@ -402,16 +409,19 @@ static UIViewController *YPMCWindowRootController(void) {
     }
     if (indexPath.section == 2) {
         if (indexPath.row == 0) {
+            NSString *cur = [NSUserDefaults.standardUserDefaults stringForKey:@"mpcActivityName"] ?: @"YouTube Plus";
+            [self editTextWithTitle:@"アプリ名（カード上部の名前）" initial:cur placeholder:@"YouTube Plus" key:@"mpcActivityName"];
+        } else if (indexPath.row == 1) {
             NSString *cur = [NSUserDefaults.standardUserDefaults stringForKey:@"mpcDetailsTemplate"] ?: @"{title}";
             [self editTextWithTitle:@"Details のテンプレート" initial:cur placeholder:@"{title}" key:@"mpcDetailsTemplate"];
-        } else if (indexPath.row == 1) {
+        } else if (indexPath.row == 2) {
             NSString *cur = [NSUserDefaults.standardUserDefaults stringForKey:@"mpcStateTemplate"] ?: @"{channel}";
             [self editTextWithTitle:@"State のテンプレート" initial:cur placeholder:@"{channel}" key:@"mpcStateTemplate"];
-        } else if (indexPath.row == 2) {
+        } else if (indexPath.row == 3) {
             id cur = [NSUserDefaults.standardUserDefaults objectForKey:@"mpcLargeTextTemplate"];
             NSString *initial = cur ? (NSString *)cur : @"{title}";
             [self editTextWithTitle:@"3行目（Large Image Text）" initial:initial placeholder:@"空欄にすると3行目を非表示" key:@"mpcLargeTextTemplate" allowEmpty:YES];
-        } else if (indexPath.row == 3) {
+        } else if (indexPath.row == 4) {
             UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"ステータスの種類" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
             __weak typeof(self) weakSelf = self;
             NSArray *types = @[@"playing", @"watching", @"listening"];
@@ -428,11 +438,11 @@ static UIViewController *YPMCWindowRootController(void) {
             sheet.popoverPresentationController.sourceView = self.view;
             sheet.popoverPresentationController.sourceRect = self.view.bounds;
             [self presentViewController:sheet animated:YES completion:nil];
-        } else if (indexPath.row == 5) {
+        } else if (indexPath.row == 6) {
             UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"ステータス欄の表示テキスト" message:@"メンバー一覧のステータスに表示される1行目を選びます" preferredStyle:UIAlertControllerStyleActionSheet];
             __weak typeof(self) weakSelf = self;
             NSArray *modes = @[@"name", @"details", @"state"];
-            NSArray *labels = @[@"アプリ名（YouTube Plus）", @"Details（1行目のテンプレート）", @"State（2行目のテンプレート）"];
+            NSArray *labels = @[@"アプリ名（上部の名前）", @"Details（1行目のテンプレート）", @"State（2行目のテンプレート）"];
             for (NSUInteger i = 0; i < modes.count; i++) {
                 NSString *mv = modes[i];
                 [sheet addAction:[UIAlertAction actionWithTitle:labels[i] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
@@ -445,8 +455,9 @@ static UIViewController *YPMCWindowRootController(void) {
             sheet.popoverPresentationController.sourceView = self.view;
             sheet.popoverPresentationController.sourceRect = self.view.bounds;
             [self presentViewController:sheet animated:YES completion:nil];
-        } else if (indexPath.row == 6) {
+        } else if (indexPath.row == 7) {
             NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+            [d removeObjectForKey:@"mpcActivityName"];
             [d removeObjectForKey:@"mpcDetailsTemplate"];
             [d removeObjectForKey:@"mpcStateTemplate"];
             [d removeObjectForKey:@"mpcLargeTextTemplate"];

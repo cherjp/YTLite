@@ -572,7 +572,7 @@ static NSString *MPCPercentEncode(NSString *value) {
     if ([model.statusDisplayMode isEqualToString:@"details"]) sdk.SetStatusDisplayType(discordpp::StatusDisplayTypes::Details);
     else if ([model.statusDisplayMode isEqualToString:@"state"]) sdk.SetStatusDisplayType(discordpp::StatusDisplayTypes::State);
     else sdk.SetStatusDisplayType(discordpp::StatusDisplayTypes::Name);
-    sdk.SetName("YouTube Plus");
+    sdk.SetName(MPCC(model.activityName.length ? model.activityName : @"YouTube Plus"));
     sdk.SetDetails(MPCC(model.details.length >= 2 ? model.details : @"Unknown video"));
     if (model.state.length) sdk.SetState(MPCC(model.state));
     if ([self isSafeDiscordURL:model.detailsURL] && model.detailsURL.length <= 240) sdk.SetDetailsUrl(MPCC(model.detailsURL));

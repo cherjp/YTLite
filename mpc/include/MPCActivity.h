@@ -22,6 +22,7 @@ NS_ASSUME_NONNULL_BEGIN
     BOOL _useListeningType;
     NSInteger _activityType;
     NSString *_statusDisplayMode;
+    NSString *_activityName;
 }
 @property (nonatomic, copy) NSString *details;
 @property (nonatomic, copy) NSString *state;
@@ -41,6 +42,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) NSInteger activityType;
 /// Status line text choice: "name" (app name), "state", or "details".
 @property (nonatomic, copy) NSString *statusDisplayMode;
+/// Header / activity name (defaults to "YouTube Plus").
+@property (nonatomic, copy) NSString *activityName;
 @end
 
 /// Builds the legacy default Watching activity (used by core tests / fallback).

@@ -18,6 +18,7 @@
 @synthesize useListeningType = _useListeningType;
 @synthesize activityType = _activityType;
 @synthesize statusDisplayMode = _statusDisplayMode;
+@synthesize activityName = _activityName;
 
 @end
 
@@ -129,8 +130,10 @@ NSDictionary<NSString *, id> *MPCActivityConfigFromDefaults(void) {
     NSString *actType = [defaults objectForKey:@"mpcActivityType"] ?: (seek ? @"listening" : @"watching");
     NSString *statusMode = [defaults objectForKey:@"mpcStatusDisplay"] ?: @"name";
     NSString *largeTextTemplate = [defaults objectForKey:@"mpcLargeTextTemplate"] ?: @"{title}";
+    NSString *actName = [defaults objectForKey:@"mpcActivityName"] ?: @"YouTube Plus";
 
     return @{
+        @"activityName": actName,
         @"detailsTemplate": details,
         @"stateTemplate": state,
         @"largeTextTemplate": largeTextTemplate,
@@ -198,6 +201,12 @@ MPCActivity *MPCActivityFromUpdateWithConfig(MPCMediaUpdate *update, int64_t now
 
         NSString *sm = [config objectForKey:@"statusDisplayMode"];
         activity.statusDisplayMode = [sm isKindOfClass:NSString.class] ? sm : @"name";
+        NSString *rawName = [config objectForKey:@"activityName"];
+        NSString *an = [rawName isKindOfClass:NSString.class] ? MPCLimitBytes(rawName, 128) : @"";
+        an = [an stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        activity.activityName = an.length > 0 ? an : @"YouTube Plus";
+    } else {
+        activity.activityName = @"YouTube Plus";
     }
 
     if (isfinite(update.totalTime) && update.totalTime > 0 &&

@@ -114,6 +114,10 @@ int main(void) {
         [ltCfg setObject:@"" forKey:@"largeTextTemplate"];
         MPCActivity *ltEmpty = MPCActivityFromUpdateWithConfig(update, 100000, 42500, ltCfg, nil);
         check(ltEmpty.largeText == nil || ltEmpty.largeText.length == 0, @"empty largeText template hides 3rd line");
+        check([playingAct.activityName isEqualToString:@"YouTube Plus"], @"default activityName is YouTube Plus");
+        [typeCfg setObject:@"Custom App Name" forKey:@"activityName"];
+        MPCActivity *nameAct = MPCActivityFromUpdateWithConfig(update, 100000, 42500, typeCfg, nil);
+        check([nameAct.activityName isEqualToString:@"Custom App Name"], @"custom activityName applied");
         check(custom.startTimestamp != nil && custom.endTimestamp != nil, @"seekbar timestamps set while playing");
         check(custom.buttons.count == 2, @"Discord buttons capped at 2");
         check([[custom.buttons.firstObject objectForKey:@"url"] isEqualToString:@"https://youtu.be/dQw4w9WgXcQ"], @"expanded {video_url} in button");
