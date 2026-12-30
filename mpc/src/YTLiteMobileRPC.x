@@ -271,8 +271,6 @@ static MPCMediaUpdate *MPCReadStandaloneUpdate(void) {
     id av = MPCObjectProperty(pvc, @"activeVideo") ?: MPCObjectProperty(pvc, @"contentVideo");
 
     // Collect candidate player responses from YTPlayerViewController and activeVideo.
-    id prTop = MPCReadPropString(pvc, @"dummyStringForNil") ? nil : nil;
-    (void)prTop;
     id playerResp = nil;
     NSArray<NSString *> *prNames = @[@"contentPlayerResponse", @"playerResponse"];
     for (NSString *pn in prNames) {
@@ -317,7 +315,6 @@ static MPCMediaUpdate *MPCReadStandaloneUpdate(void) {
     if (title.length == 0) title = @"YouTube Video";
     if (author.length == 0) author = @"YouTube";
 
-    BOOL foundRate = NO;
     id mp = MPCObjectProperty(av, @"mediaPlayer");
     double rate = MPCSafeRate(mp);
     BOOL playing;
