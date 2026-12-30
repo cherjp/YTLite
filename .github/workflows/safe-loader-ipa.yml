@@ -137,11 +137,11 @@ jobs:
           python3 mpc/scripts/configure-discord.py --root mpc --app-id "$APP_ID"
           make -C mpc clean package DEBUG=0 FINALPACKAGE=1 ARCHS=arm64 DISCORD_SDK_DIR="$THEOS/vendor/discord"
           rm -rf mob_deb_x && mkdir -p mob_deb_x
-          cd mob_deb_x && ar x ../mpc/packages/*.deb && tar -xf data.tar.* && find . -name 'YTLiteMobileRPC.dylib' -print -quit > found.txt
-          MO_PATH="mob_deb_x/$(cat mob_deb_x/found.txt | sed 's|^\./||')"
-          test -f "$MO_PATH"
-          cp "$MO_PATH" "$OLDPWD/YTLiteMobileRPC_new.dylib"
-          file "$OLDPWD/YTLiteMobileRPC_new.dylib"
+          ( cd mob_deb_x && ar x "$GITHUB_WORKSPACE"/mpc/packages/*.deb && tar -xf data.tar.* )
+          MO_PATH="$(find mob_deb_x -name 'YTLiteMobileRPC.dylib' -print -quit)"
+          test -n "$MO_PATH" && test -f "$MO_PATH"
+          cp "$MO_PATH" "$GITHUB_WORKSPACE/YTLiteMobileRPC_new.dylib"
+          file "$GITHUB_WORKSPACE/YTLiteMobileRPC_new.dylib"
 
       - name: Build VolumeBoostYT v1.1.0 (right-edge touch fix)
         shell: bash
@@ -153,12 +153,12 @@ jobs:
           git checkout 28d510fca7ccbb8c393381c982cd0f9f92978e50
           python3 "$OLDPWD/mpc/scripts/patch_volumeboost.py" "$PWD"
           make clean package DEBUG=0 FINALPACKAGE=1 ARCHS=arm64
-          cd .. && rm -rf vb_deb_x && mkdir -p vb_deb_x
-          cd vb_deb_x && ar x ../vb_src/packages/*.deb && tar -xf data.tar.*
-          VB_DYLIB="$(find . -name 'VolumeBoostYT.dylib' | head -n 1)"
-          test -n "$VB_DYLIB"
-          cp "$VB_DYLIB" "$OLDPWD/VolumeBoostYT_new.dylib"
-          cd "$OLDPWD" && file VolumeBoostYT_new.dylib
+          cd "$GITHUB_WORKSPACE" && rm -rf vb_deb_x && mkdir -p vb_deb_x
+          ( cd vb_deb_x && ar x "$GITHUB_WORKSPACE"/vb_src/packages/*.deb && tar -xf data.tar.* )
+          VB_DYLIB="$(find vb_deb_x -name 'VolumeBoostYT.dylib' -print -quit)"
+          test -n "$VB_DYLIB" && test -f "$VB_DYLIB"
+          cp "$VB_DYLIB" "$GITHUB_WORKSPACE/VolumeBoostYT_new.dylib"
+          file "$GITHUB_WORKSPACE/VolumeBoostYT_new.dylib"
 
       - name: Download clean base and donor IPA
         shell: bash
