@@ -70,6 +70,14 @@ static MPCMediaUpdate *MPCMediaFromLegacy(id media) {
 static BOOL gExplicitPaused = NO;
 static NSString *gExplicitPauseVideoID = nil;
 static BOOL gPauseHooksInstalled = NO;
+static MPCMediaUpdate *gLastGoodUpdate = nil;
+
+static MPCMediaUpdate *MPCPausedCopyOfUpdate(MPCMediaUpdate *src) {
+    if (!src) {
+        return [[MPCMediaUpdate alloc] initWithStopped:NO playing:NO title:@"YouTube" channel:@"YouTube" videoID:@"" thumbnailURL:@"https://i.ytimg.com/vi/" currentTime:0 totalTime:0];
+    }
+    return [[MPCMediaUpdate alloc] initWithStopped:NO playing:NO title:src.title channel:src.channel videoID:src.videoID thumbnailURL:src.thumbnailURL currentTime:src.currentTime totalTime:src.totalTime];
+}
 
 static BOOL MPCMobileIsEnabled(void) {
     id v = [NSUserDefaults.standardUserDefaults objectForKey:kMPCMobileEnabled];
@@ -388,8 +396,22 @@ static MPCMediaUpdate *MPCReadStandaloneUpdate(void) {
 static MPCMediaUpdate *MPCCurrentAnyUpdate(void) {
     id media = MPCObjectProperty(MPCLegacyRPC(), @"media");
     MPCMediaUpdate *legacy = MPCMediaFromLegacy(media);
-    if (legacy && legacy.title.length > 0) return legacy;
-    return MPCReadStandaloneUpdate();
+    if (legacy && legacy.title.length > 0) {
+        gLastGoodUpdate = legacy;
+        if (gExplicitPaused && !legacy.playing) {
+            // already paused from legacy
+        }
+        return gExplicitPaused ? MPCPausedCopyOfUpdate(legacy) : legacy;
+    }
+    MPCMediaUpdate *live = MPCReadStandaloneUpdate();
+    if (live && live.title.length > 0) {
+        gLastGoodUpdate = live;
+    }
+    if (gExplicitPaused) {
+        // While explicitly paused, NEVER return nil: publish the cached known track as paused.
+        return MPCPausedCopyOfUpdate(live ?: gLastGoodUpdate);
+    }
+    return live;
 }
 
 static void MPCMirrorCurrentPresence(void) {
@@ -440,8 +462,14 @@ static void MPCStartMirrorTimer(void) {
             static NSTimeInterval lastPublish;
             NSTimeInterval now = NSDate.date.timeIntervalSince1970;
             if (!update || update.title.length == 0) {
-                // Debounce: never clear Discord presence for momentary misses during
-                // Shorts transitions or ad checks. Clear only after 20s continuously empty.
+                if (gExplicitPaused) {
+                    // User explicitly paused: hold the cached paused card indefinitely (never clear).
+                    if (hadPresence && now - lastPublish >= 15.0) {
+                        lastPublish = now;
+                        MPCPublishUpdate(MPCPausedCopyOfUpdate(gLastGoodUpdate), NO);
+                    }
+                    return;
+                }
                 if (firstNilSince <= 0) firstNilSince = now;
                 if (hadPresence && now - firstNilSince >= 20.0) {
                     MPCPublishUpdate(nil, NO);
@@ -781,7 +809,22 @@ static void NotifyPauseState(BOOL paused, NSString *source) {
     }
     gExplicitPaused = paused;
     if (!paused) gExplicitPauseVideoID = nil;
-    dispatch_async(dispatch_get_main_queue(), ^{ MPCRepublishMobileRPCPresence(); });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        MPCDiscordClient *client = MPCClient();
+        if (!client.isReady || !MPCMobileIsEnabled()) return;
+        if (paused) {
+            // Use cached track metadata directly and force a fresh timestamp-free paused card.
+            MPCMediaUpdate *p = MPCPausedCopyOfUpdate(gLastGoodUpdate);
+            MPCPublishUpdate(p, NO);
+            MPCLogMessage(@"pause: published cached paused state");
+        } else {
+            MPCMediaUpdate *u = MPCReadStandaloneUpdate() ?: MPCPausedCopyOfUpdate(gLastGoodUpdate);
+            if (u) {
+                // On resume treat it as a fresh playback session so start timestamp is now.
+                MPCPublishUpdate(u, NO);
+            }
+        }
+    });
 }
 
 static void HookPlaybackDidPause(id self, SEL _cmd) {
