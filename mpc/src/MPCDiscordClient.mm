@@ -121,6 +121,7 @@ static BOOL MPCValidToken(NSString *access, NSString *refresh) {
 @property (nonatomic, assign) BOOL hasSession;
 @property (nonatomic, assign) BOOL needsPublish;
 @property (nonatomic, assign) BOOL publishing;
+@property (nonatomic, assign) NSTimeInterval publishingSince;
 @property (nonatomic, assign) BOOL needsClear;
 @property (nonatomic, assign) BOOL refreshing;
 @property (nonatomic, strong, nullable) MPCActivity *currentActivity;
@@ -616,7 +617,13 @@ static NSString *MPCPercentEncode(NSString *value) {
 }
 
 - (void)publishNext {
-    if (!self.isReady || self.publishing) return;
+    if (!self.isReady) return;
+    if (self.publishing) {
+        // Watchdog: if an UpdateRichPresence callback never arrived, release the lock after 5s.
+        if (NSDate.date.timeIntervalSince1970 - self.publishingSince < 5.0) return;
+        self.publishing = NO;
+        MPCLogMessage(@"UpdateRichPresence timed out; releasing publish lock");
+    }
     // Serialize strictly: never issue ClearRichPresence and UpdateRichPresence together.
     // UpdateRichPresence alone replaces any prior activity atomically on Discord.
     if (self.needsClear && !self.currentActivity) {
@@ -631,6 +638,7 @@ static NSString *MPCPercentEncode(NSString *value) {
     self.needsClear = NO;
     self.needsPublish = NO;
     self.publishing = YES;
+    self.publishingSince = NSDate.date.timeIntervalSince1970;
     MPCActivity *media = self.currentActivity;
     discordpp::Activity sdk = [self activityFor:media];
     std::shared_ptr<discordpp::Client> discord = _discord;
@@ -640,7 +648,12 @@ static NSString *MPCPercentEncode(NSString *value) {
         MPCOnMain(^{
             if (!weak) return;
             weak.publishing = NO;
-            if (error) NSLog(@"[YouTubePlus RPC] %@", error);
+            if (error) {
+                MPCLogMessage([NSString stringWithFormat:@"RPC send error: %@", error]);
+                NSLog(@"[YouTubePlus RPC] %@", error);
+            } else if (media.details.length) {
+                MPCLogMessage([NSString stringWithFormat:@"RPC send ok: %@ (smallImg=%@)", media.details, media.smallImage ?: @"none"]);
+            }
             [weak publishNext];
         });
     });

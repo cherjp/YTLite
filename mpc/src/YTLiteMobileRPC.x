@@ -474,7 +474,7 @@ static void MPCStartMirrorTimer(void) {
                            ![lastTitle isEqualToString:update.title] ||
                            lastPlaying != update.playing ||
                            positionJumpBack;
-            if (!changed && now - lastPublish < 5.0) return;
+            if (!changed && now - lastPublish < 10.0) return;
             lastVideoID = [update.videoID copy];
             lastTitle = [update.title copy];
             lastPlaying = update.playing;
@@ -771,19 +771,52 @@ static void MPCShowFloatingSettingsButton(void) {
 
 static IMP OrigDidPausePlayback = NULL;
 static IMP OrigDidPlayPlayback = NULL;
+static IMP OrigPVC_play = NULL, OrigPVC_pause = NULL, OrigPVC_pauseReason = NULL, OrigPVC_resume = NULL;
+static IMP OrigAVC_play = NULL, OrigAVC_pauseReason = NULL;
 extern void MPCRepublishMobileRPCPresence(void);
 
-static void HookPlaybackDidPause(id self, SEL _cmd) {
-    if (OrigDidPausePlayback) ((void (*)(id, SEL))OrigDidPausePlayback)(self, _cmd);
-    gExplicitPaused = YES;
-    gExplicitPauseVideoID = nil;
+static void NotifyPauseState(BOOL paused, NSString *source) {
+    if (gExplicitPaused != paused) {
+        MPCLogMessage([NSString stringWithFormat:@"%@ event -> %@", source, paused ? @"PAUSE" : @"PLAY"]);
+    }
+    gExplicitPaused = paused;
+    if (!paused) gExplicitPauseVideoID = nil;
     dispatch_async(dispatch_get_main_queue(), ^{ MPCRepublishMobileRPCPresence(); });
 }
 
+static void HookPlaybackDidPause(id self, SEL _cmd) {
+    if (OrigDidPausePlayback) ((void (*)(id, SEL))OrigDidPausePlayback)(self, _cmd);
+    NotifyPauseState(YES, @"WatchPlaybackControllerDidPause");
+}
 static void HookPlaybackDidPlay(id self, SEL _cmd) {
     if (OrigDidPlayPlayback) ((void (*)(id, SEL))OrigDidPlayPlayback)(self, _cmd);
-    gExplicitPaused = NO;
-    dispatch_async(dispatch_get_main_queue(), ^{ MPCRepublishMobileRPCPresence(); });
+    NotifyPauseState(NO, @"WatchPlaybackControllerDidPlay");
+}
+
+static void HookPVC_play(id self, SEL _cmd) {
+    if (OrigPVC_play) ((void (*)(id, SEL))OrigPVC_play)(self, _cmd);
+    NotifyPauseState(NO, @"PlayerVC.play");
+}
+static void HookPVC_pause(id self, SEL _cmd) {
+    if (OrigPVC_pause) ((void (*)(id, SEL))OrigPVC_pause)(self, _cmd);
+    NotifyPauseState(YES, @"PlayerVC.pause");
+}
+static void HookPVC_pauseReason(id self, SEL _cmd, NSInteger reason) {
+    if (OrigPVC_pauseReason) ((void (*)(id, SEL, NSInteger))OrigPVC_pauseReason)(self, _cmd, reason);
+    NotifyPauseState(YES, @"PlayerVC.pauseReason");
+}
+static void HookPVC_resume(id self, SEL _cmd) {
+    if (OrigPVC_resume) ((void (*)(id, SEL))OrigPVC_resume)(self, _cmd);
+    NotifyPauseState(NO, @"PlayerVC.resumePlayback");
+}
+
+static void HookAVC_play(id self, SEL _cmd) {
+    if (OrigAVC_play) ((void (*)(id, SEL))OrigAVC_play)(self, _cmd);
+    NotifyPauseState(NO, @"SingleVideo.play");
+}
+static void HookAVC_pauseReason(id self, SEL _cmd, NSInteger reason) {
+    if (OrigAVC_pauseReason) ((void (*)(id, SEL, NSInteger))OrigAVC_pauseReason)(self, _cmd, reason);
+    NotifyPauseState(YES, @"SingleVideo.pauseReason");
 }
 
 __attribute__((constructor)) static void mpc_install_runtime_hooks(void) {
@@ -809,7 +842,16 @@ __attribute__((constructor)) static void mpc_install_runtime_hooks(void) {
         Class pc = NSClassFromString(@"YTWatchPlaybackController");
         OrigDidPausePlayback = MPCSwizzle(pc, NSSelectorFromString(@"playbackControllerDidPause"), (IMP)HookPlaybackDidPause);
         OrigDidPlayPlayback = MPCSwizzle(pc, NSSelectorFromString(@"playbackControllerDidPlay"), (IMP)HookPlaybackDidPlay);
-        MPCLogMessage([NSString stringWithFormat:@"pause/play hooks installed: pause=%d play=%d", OrigDidPausePlayback != NULL, OrigDidPlayPlayback != NULL]);
+        Class pvc = NSClassFromString(@"YTPlayerViewController");
+        OrigPVC_play = MPCSwizzle(pvc, @selector(play), (IMP)HookPVC_play);
+        OrigPVC_pause = MPCSwizzle(pvc, @selector(pause), (IMP)HookPVC_pause);
+        OrigPVC_pauseReason = MPCSwizzle(pvc, NSSelectorFromString(@"pauseWithStoppageReason:"), (IMP)HookPVC_pauseReason);
+        OrigPVC_resume = MPCSwizzle(pvc, NSSelectorFromString(@"resumePlayback"), (IMP)HookPVC_resume);
+        Class avc = NSClassFromString(@"YTSingleVideoController");
+        OrigAVC_play = MPCSwizzle(avc, @selector(play), (IMP)HookAVC_play);
+        OrigAVC_pauseReason = MPCSwizzle(avc, NSSelectorFromString(@"pauseWithStoppageReason:"), (IMP)HookAVC_pauseReason);
+        MPCLogMessage([NSString stringWithFormat:@"pause hooks v2: pcP=%d pvcP=%d pvcPR=%d avcP=%d",
+                       OrigDidPausePlayback != NULL, OrigPVC_pause != NULL, OrigPVC_pauseReason != NULL, OrigAVC_pauseReason != NULL]);
     }
     MPCStartLocalServer();
     MPCStartMirrorTimer();
