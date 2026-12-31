@@ -615,14 +615,18 @@ static NSString *MPCPercentEncode(NSString *value) {
 
 - (void)publishNext {
     if (!self.isReady || self.publishing) return;
-    // A concrete activity always supersedes any pending clear request so a late
-    // clear callback can never wipe a freshly published Rich Presence.
-    if (self.currentActivity && self.needsPublish) self.needsClear = NO;
+    // Serialize strictly: never issue ClearRichPresence and UpdateRichPresence together.
+    // UpdateRichPresence alone replaces any prior activity atomically on Discord.
     if (self.needsClear && !self.currentActivity) {
         self.needsClear = NO;
         _discord->ClearRichPresence();
+        return;
     }
-    if (!self.needsPublish || !self.currentActivity) return;
+    if (!self.needsPublish || !self.currentActivity) {
+        self.needsClear = NO;
+        return;
+    }
+    self.needsClear = NO;
     self.needsPublish = NO;
     self.publishing = YES;
     MPCActivity *media = self.currentActivity;
@@ -632,10 +636,10 @@ static NSString *MPCPercentEncode(NSString *value) {
     discord->UpdateRichPresence(sdk, [weak](discordpp::ClientResult result) {
         NSString *error = result.Successful() ? nil : MPCResultError(result.Error(), @"UpdateRichPresence failed");
         MPCOnMain(^{
+            if (!weak) return;
             weak.publishing = NO;
             if (error) NSLog(@"[YouTubePlus RPC] %@", error);
-            if (weak.needsClear) [weak publishNext];
-            else if (weak.needsPublish) [weak publishNext];
+            [weak publishNext];
         });
     });
 }

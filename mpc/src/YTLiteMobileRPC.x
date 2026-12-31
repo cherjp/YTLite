@@ -114,17 +114,49 @@ static NSString *MPCCurrentChannelURL(NSString *author) {
     return @"https://www.youtube.com";
 }
 
+// Stable per-playback-session timestamps: recomputed only when the track or
+// playback session genuinely changes, never from a stale position sample.
+static int64_t gSessionStartMs = 0;
+static NSString *gSessionKey = nil;
+static BOOL gWasPlayingLast = NO;
+
+static void MPCResetSessionStart(MPCMediaUpdate *update) {
+    int64_t nowMs = (int64_t)(NSDate.date.timeIntervalSince1970 * 1000.0);
+    double posMs = MAX(0.0, MIN(update.currentTime * 1000.0, update.totalTime > 0 ? update.totalTime * 1000.0 : update.currentTime * 1000.0));
+    // On a fresh session (track change / replay from 0) anchor start near now.
+    gSessionStartMs = nowMs - (int64_t)posMs;
+}
+
 static BOOL MPCPublishUpdate(MPCMediaUpdate *update, BOOL refresh) {
     MPCDiscordClient *client = MPCClient();
     if (!update || update.stopped) {
         if (client.isReady) [client clearPresence];
+        gSessionStartMs = 0;
+        gSessionKey = nil;
         return NO;
     }
     if (!client || !client.isReady) return NO;
-    int64_t now = (int64_t)(NSDate.date.timeIntervalSince1970 * 1000.0);
+    NSString *key = [NSString stringWithFormat:@"%@|%@", update.videoID ?: @"", update.title ?: @""];
+    if (![key isEqualToString:gSessionKey] || gSessionStartMs <= 0) {
+        gSessionKey = key;
+        MPCResetSessionStart(update);
+    }
+    int64_t nowMs = (int64_t)(NSDate.date.timeIntervalSince1970 * 1000.0);
     MPCActivity *activity = MPCActivityFromUpdateWithConfig(
-        update, now, (int64_t)(update.currentTime * 1000.0),
+        update, nowMs, (int64_t)(update.currentTime * 1000.0),
         MPCActivityConfigFromDefaults(), MPCCurrentChannelURL(update.channel));
+    if (activity) {
+        double totalMs = isfinite(update.totalTime) ? update.totalTime * 1000.0 : 0.0;
+        if (update.playing && totalMs > 0) {
+            activity.startTimestamp = @(gSessionStartMs);
+            activity.endTimestamp = @(gSessionStartMs + (int64_t)totalMs);
+        } else {
+            // Avoid seekbar jumping ahead when paused or timestamps not applicable.
+            activity.startTimestamp = nil;
+            activity.endTimestamp = nil;
+        }
+    }
+    gWasPlayingLast = update.playing;
     if (refresh && activity) [client refreshPresence:activity];
     else [client setPresence:activity];
     return YES;
@@ -410,9 +442,26 @@ static void MPCStartMirrorTimer(void) {
                 return;
             }
             firstNilSince = 0;
+            static double lastSamplePos = -1.0;
+            static NSString *lastSampleVid = nil;
+            // Detect replay of the SAME video or a manual seek backward (>3s jump back).
+            BOOL positionJumpBack = NO;
+            if ([lastSampleVid isEqualToString:update.videoID] && lastSamplePos >= 0 && update.currentTime < lastSamplePos - 3.0) {
+                positionJumpBack = YES;
+            }
+            lastSamplePos = update.currentTime;
+            lastSampleVid = [update.videoID copy];
+
+            BOOL resumedFromPause = (update.playing && !lastPlaying);
+            if (positionJumpBack || ([lastVideoID isEqualToString:update.videoID] && resumedFromPause)) {
+                // Fresh session anchor on replay or resume so Discord gets a new start timestamp.
+                MPCResetSessionStart(update);
+            }
+
             BOOL changed = ![lastVideoID isEqualToString:update.videoID] ||
                            ![lastTitle isEqualToString:update.title] ||
-                           lastPlaying != update.playing;
+                           lastPlaying != update.playing ||
+                           positionJumpBack;
             if (!changed && now - lastPublish < 5.0) return;
             lastVideoID = [update.videoID copy];
             lastTitle = [update.title copy];
