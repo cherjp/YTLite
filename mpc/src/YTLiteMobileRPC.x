@@ -67,6 +67,10 @@ static MPCMediaUpdate *MPCMediaFromLegacy(id media) {
                                          totalTime:MPCDoubleProperty(media, @"totalTime")];
 }
 
+static BOOL gExplicitPaused = NO;
+static NSString *gExplicitPauseVideoID = nil;
+static BOOL gPauseHooksInstalled = NO;
+
 static BOOL MPCMobileIsEnabled(void) {
     id v = [NSUserDefaults.standardUserDefaults objectForKey:kMPCMobileEnabled];
     return v ? [NSUserDefaults.standardUserDefaults boolForKey:kMPCMobileEnabled] : YES;
@@ -367,6 +371,14 @@ static MPCMediaUpdate *MPCReadStandaloneUpdate(void) {
         lastTime = cur;
         lastWall = now;
         playing = inferredPlaying;
+    }
+
+    if (gExplicitPaused) {
+        if (!gExplicitPauseVideoID || [gExplicitPauseVideoID isEqualToString:vid]) {
+            playing = NO;
+        } else {
+            gExplicitPaused = NO;
+        }
     }
 
     NSString *thumb = [NSString stringWithFormat:@"https://i.ytimg.com/vi/%@/hqdefault.jpg", vid];
@@ -757,6 +769,23 @@ static void MPCShowFloatingSettingsButton(void) {
     [target addSubview:btn];
 }
 
+static IMP OrigDidPausePlayback = NULL;
+static IMP OrigDidPlayPlayback = NULL;
+extern void MPCRepublishMobileRPCPresence(void);
+
+static void HookPlaybackDidPause(id self, SEL _cmd) {
+    if (OrigDidPausePlayback) ((void (*)(id, SEL))OrigDidPausePlayback)(self, _cmd);
+    gExplicitPaused = YES;
+    gExplicitPauseVideoID = nil;
+    dispatch_async(dispatch_get_main_queue(), ^{ MPCRepublishMobileRPCPresence(); });
+}
+
+static void HookPlaybackDidPlay(id self, SEL _cmd) {
+    if (OrigDidPlayPlayback) ((void (*)(id, SEL))OrigDidPlayPlayback)(self, _cmd);
+    gExplicitPaused = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ MPCRepublishMobileRPCPresence(); });
+}
+
 __attribute__((constructor)) static void mpc_install_runtime_hooks(void) {
     MPCLogMessage(@"YTLiteMobileRPC runtime ctor start (Substrate-independent hooks)");
     MPCInstallAdBlockHooks();
@@ -775,6 +804,13 @@ __attribute__((constructor)) static void mpc_install_runtime_hooks(void) {
     MPCLogMessage([NSString stringWithFormat:@"hooks installed: rpcTable=%d didSelect=%d appURL=%d sceneURL=%d",
                    OrigRpcTable != NULL, OrigDidSelectRow != NULL, OrigAppOpenURL != NULL, OrigSceneOpenURL != NULL]);
 
+    if (!gPauseHooksInstalled) {
+        gPauseHooksInstalled = YES;
+        Class pc = NSClassFromString(@"YTWatchPlaybackController");
+        OrigDidPausePlayback = MPCSwizzle(pc, NSSelectorFromString(@"playbackControllerDidPause"), (IMP)HookPlaybackDidPause);
+        OrigDidPlayPlayback = MPCSwizzle(pc, NSSelectorFromString(@"playbackControllerDidPlay"), (IMP)HookPlaybackDidPlay);
+        MPCLogMessage([NSString stringWithFormat:@"pause/play hooks installed: pause=%d play=%d", OrigDidPausePlayback != NULL, OrigDidPlayPlayback != NULL]);
+    }
     MPCStartLocalServer();
     MPCStartMirrorTimer();
     (void)[MPCClient() restoreSession];

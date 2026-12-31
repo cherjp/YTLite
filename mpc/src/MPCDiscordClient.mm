@@ -581,12 +581,9 @@ static NSString *MPCPercentEncode(NSString *value) {
     assets.SetLargeImage(MPCC(model.largeImage.length ? model.largeImage : @"youtube_logo"));
     if ([self isSafeDiscordURL:model.largeUrl] && model.largeUrl.length <= 240) assets.SetLargeUrl(MPCC(model.largeUrl));
     if (model.largeText.length) assets.SetLargeText(MPCC(model.largeText));
-    // Only send a small-image key when we know it is a registered asset ("play").
-    // Sending an unregistered "pause" asset makes Discord reject/hide the whole
-    // activity while paused; omitting the icon keeps Rich Presence visible.
-    if ([model.smallImage isEqualToString:@"play"]) {
+    if (model.smallImage.length) {
         assets.SetSmallImage(MPCC(model.smallImage));
-        assets.SetSmallText(MPCC(model.smallText.length ? model.smallText : @"Playing"));
+        if (model.smallText.length) assets.SetSmallText(MPCC(model.smallText));
     }
     sdk.SetAssets(assets);
     if (model.startTimestamp && model.endTimestamp) {
