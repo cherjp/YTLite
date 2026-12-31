@@ -643,7 +643,9 @@ static NSString *MPCPercentEncode(NSString *value) {
     discordpp::Activity sdk = [self activityFor:media];
     std::shared_ptr<discordpp::Client> discord = _discord;
     __weak MPCDiscordClient *weak = self;
-    discord->UpdateRichPresence(sdk, [weak](discordpp::ClientResult result) {
+    NSString *detailsLog = [media.details copy];
+    NSString *smallLog = [media.smallImage copy];
+    discord->UpdateRichPresence(sdk, [weak, detailsLog, smallLog](discordpp::ClientResult result) {
         NSString *error = result.Successful() ? nil : MPCResultError(result.Error(), @"UpdateRichPresence failed");
         MPCOnMain(^{
             if (!weak) return;
@@ -651,8 +653,8 @@ static NSString *MPCPercentEncode(NSString *value) {
             if (error) {
                 MPCLogMessage([NSString stringWithFormat:@"RPC send error: %@", error]);
                 NSLog(@"[YouTubePlus RPC] %@", error);
-            } else if (media.details.length) {
-                MPCLogMessage([NSString stringWithFormat:@"RPC send ok: %@ (smallImg=%@)", media.details, media.smallImage ?: @"none"]);
+            } else if (detailsLog.length) {
+                MPCLogMessage([NSString stringWithFormat:@"RPC send ok: %@ (smallImg=%@)", detailsLog, smallLog ?: @"none"]);
             }
             [weak publishNext];
         });
