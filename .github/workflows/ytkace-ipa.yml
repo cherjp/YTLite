@@ -31,7 +31,7 @@ on:
       release_tag:
         description: "Release tag to publish the combined IPA"
         required: true
-        default: "ytkace-rpc-fix-3"
+        default: "ytkace-rpc-fix-4"
         type: string
 
 permissions:
