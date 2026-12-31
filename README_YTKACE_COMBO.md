@@ -10,6 +10,8 @@
 
 ## GitHub Actions でのビルド
 
+> **注意**：`cherjp/YTLite` リポジトリでは GitHub 側で Actions の新規実行がブロック（API 上は enabled だが dispatch/push ジョブが起動せず永遠にキュー待ち）される事象が発生しました。そのため現行の CI ビルドは同じコードを push した独立リポジトリ **`cherjp/ytkace-combo-ci`** 上で実行し、公開リリースもそちらに出力しています。
+
 ワークフロー **`Build YTKACE + VolumeBoostYT + Mobile RPC IPA`**（`.github/workflows/ytkace-ipa.yml`）を `workflow_dispatch` で実行します（`main` ブランチ）。
 
 1. Mobile Discord RPC と VolumeBoostYT をソースからビルドします。
