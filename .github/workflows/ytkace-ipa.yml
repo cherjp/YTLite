@@ -1,6 +1,11 @@
 name: Build YTKACE + VolumeBoostYT + Mobile RPC IPA
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "mpc/**"
+      - ".github/workflows/ytkace-ipa.yml"
   workflow_dispatch:
     inputs:
       ytkace_ipa_url:
@@ -26,7 +31,7 @@ on:
       release_tag:
         description: "Release tag to publish the combined IPA"
         required: true
-        default: "ytkace-main-build"
+        default: "ytkace-rpc-fix-3"
         type: string
 
 permissions:
