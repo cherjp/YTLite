@@ -72,12 +72,13 @@ static NSString *gExplicitPauseVideoID = nil;
 static BOOL gPauseHooksInstalled = NO;
 static MPCMediaUpdate *gLastGoodUpdate = nil;
 
-static MPCMediaUpdate *MPCPausedCopyOfUpdate(MPCMediaUpdate *src) {
+static MPCMediaUpdate *MPCCopyOfUpdate(MPCMediaUpdate *src, BOOL playing) {
     if (!src) {
-        return [[MPCMediaUpdate alloc] initWithStopped:NO playing:NO title:@"YouTube" channel:@"YouTube" videoID:@"" thumbnailURL:@"https://i.ytimg.com/vi/" currentTime:0 totalTime:0];
+        return [[MPCMediaUpdate alloc] initWithStopped:NO playing:playing title:@"YouTube" channel:@"YouTube" videoID:@"" thumbnailURL:@"" currentTime:0 totalTime:0];
     }
-    return [[MPCMediaUpdate alloc] initWithStopped:NO playing:NO title:src.title channel:src.channel videoID:src.videoID thumbnailURL:src.thumbnailURL currentTime:src.currentTime totalTime:src.totalTime];
+    return [[MPCMediaUpdate alloc] initWithStopped:NO playing:playing title:src.title channel:src.channel videoID:src.videoID thumbnailURL:src.thumbnailURL currentTime:src.currentTime totalTime:src.totalTime];
 }
+static MPCMediaUpdate *MPCPausedCopyOfUpdate(MPCMediaUpdate *src) { return MPCCopyOfUpdate(src, NO); }
 
 static BOOL MPCMobileIsEnabled(void) {
     id v = [NSUserDefaults.standardUserDefaults objectForKey:kMPCMobileEnabled];
@@ -470,6 +471,17 @@ static void MPCStartMirrorTimer(void) {
                     }
                     return;
                 }
+                // Not explicitly paused, but live read returned nil: serve cached track as playing=YES
+                // so a stale pause icon on Discord is replaced by play icon within 1s.
+                if (gLastGoodUpdate && (!lastPlaying || lastVideoID == nil || now - lastPublish >= 2.0)) {
+                    MPCMediaUpdate *cachedPlaying = MPCCopyOfUpdate(gLastGoodUpdate, YES);
+                    lastVideoID = [cachedPlaying.videoID copy];
+                    lastTitle = [cachedPlaying.title copy];
+                    lastPlaying = YES;
+                    lastPublish = now;
+                    hadPresence = MPCPublishUpdate(cachedPlaying, NO) || hadPresence;
+                    return;
+                }
                 if (firstNilSince <= 0) firstNilSince = now;
                 if (hadPresence && now - firstNilSince >= 20.0) {
                     MPCPublishUpdate(nil, NO);
@@ -804,6 +816,13 @@ static IMP OrigAVC_play = NULL, OrigAVC_pauseReason = NULL;
 extern void MPCRepublishMobileRPCPresence(void);
 
 static void NotifyPauseState(BOOL paused, NSString *source) {
+    static NSTimeInterval lastPauseNotifyAt = 0;
+    NSTimeInterval nowT = NSDate.date.timeIntervalSince1970;
+    BOOL sameState = (gExplicitPaused == paused);
+    // Ignore duplicate callbacks from both PlayerVC and SingleVideo firing within 0.3s for the same state.
+    if (sameState && nowT - lastPauseNotifyAt < 0.3) return;
+    lastPauseNotifyAt = nowT;
+
     if (gExplicitPaused != paused) {
         MPCLogMessage([NSString stringWithFormat:@"%@ event -> %@", source, paused ? @"PAUSE" : @"PLAY"]);
     }
@@ -813,16 +832,16 @@ static void NotifyPauseState(BOOL paused, NSString *source) {
         MPCDiscordClient *client = MPCClient();
         if (!client.isReady || !MPCMobileIsEnabled()) return;
         if (paused) {
-            // Use cached track metadata directly and force a fresh timestamp-free paused card.
             MPCMediaUpdate *p = MPCPausedCopyOfUpdate(gLastGoodUpdate);
             MPCPublishUpdate(p, NO);
             MPCLogMessage(@"pause: published cached paused state");
         } else {
-            MPCMediaUpdate *u = MPCReadStandaloneUpdate() ?: MPCPausedCopyOfUpdate(gLastGoodUpdate);
-            if (u) {
-                // On resume treat it as a fresh playback session so start timestamp is now.
-                MPCPublishUpdate(u, NO);
-            }
+            // Resume: ALWAYS publish playing=YES (never the paused copy) with a fresh start timestamp.
+            MPCMediaUpdate *live = MPCReadStandaloneUpdate();
+            MPCMediaUpdate *u = live ? MPCCopyOfUpdate(live, YES) : MPCCopyOfUpdate(gLastGoodUpdate, YES);
+            gSessionKey = nil; // forces fresh start timestamp on next MPCPublishUpdate
+            if (u) MPCPublishUpdate(u, NO);
+            MPCLogMessage(@"play: published resume playing state");
         }
     });
 }
