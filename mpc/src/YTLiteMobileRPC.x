@@ -474,7 +474,8 @@ static MPCMediaUpdate *MPCCurrentAnyUpdate(void) {
         UIViewController *pvc = MPCFindActivePlayerVC();
         double pos = MPCReadCurrentPositionDouble(pvc);
         if (pos >= 0 && isfinite(pos)) {
-            gLastGoodUpdate.currentTime = pos;
+            MPCMediaUpdate *src = gLastGoodUpdate;
+            gLastGoodUpdate = [[MPCMediaUpdate alloc] initWithStopped:NO playing:src.playing title:src.title channel:src.channel videoID:src.videoID thumbnailURL:src.thumbnailURL currentTime:pos totalTime:src.totalTime];
         }
     }
     if (gExplicitPaused) {
@@ -903,7 +904,10 @@ static void NotifyPauseState(BOOL paused, NSString *source) {
         if (paused) {
             UIViewController *pvc = MPCFindActivePlayerVC();
             double pos = MPCReadCurrentPositionDouble(pvc);
-            if (pos >= 0 && isfinite(pos) && gLastGoodUpdate) gLastGoodUpdate.currentTime = pos;
+            if (pos >= 0 && isfinite(pos) && gLastGoodUpdate) {
+                MPCMediaUpdate *src = gLastGoodUpdate;
+                gLastGoodUpdate = [[MPCMediaUpdate alloc] initWithStopped:NO playing:src.playing title:src.title channel:src.channel videoID:src.videoID thumbnailURL:src.thumbnailURL currentTime:pos totalTime:src.totalTime];
+            }
             gSessionAnchored = NO;
             MPCMediaUpdate *p = MPCPausedCopyOfUpdate(gLastGoodUpdate);
             MPCPublishUpdate(p, NO);
@@ -912,7 +916,10 @@ static void NotifyPauseState(BOOL paused, NSString *source) {
             // Resume: ALWAYS publish playing=YES (never the paused copy) with a fresh start timestamp.
             UIViewController *pvc = MPCFindActivePlayerVC();
             double pos = MPCReadCurrentPositionDouble(pvc);
-            if (pos >= 0 && isfinite(pos) && gLastGoodUpdate) gLastGoodUpdate.currentTime = pos;
+            if (pos >= 0 && isfinite(pos) && gLastGoodUpdate) {
+                MPCMediaUpdate *src = gLastGoodUpdate;
+                gLastGoodUpdate = [[MPCMediaUpdate alloc] initWithStopped:NO playing:src.playing title:src.title channel:src.channel videoID:src.videoID thumbnailURL:src.thumbnailURL currentTime:pos totalTime:src.totalTime];
+            }
             MPCMediaUpdate *live = MPCReadStandaloneUpdate();
             MPCMediaUpdate *u = live ? MPCCopyOfUpdate(live, YES) : MPCCopyOfUpdate(gLastGoodUpdate, YES);
             // Anchor exactly at the known media position (not 0) so seekbar resumes from where it paused.
