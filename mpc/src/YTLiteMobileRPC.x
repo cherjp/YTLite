@@ -136,7 +136,6 @@ static double gSessionRate = 1.0;        // playback speed used for that anchor
 static BOOL gSessionAnchored = NO;
 
 // Read current media position directly from YTPlayerViewController via well-known float/double getters.
-static BOOL gMPCDirectPosDecl = YES;
 static double MPCReadCurrentPositionDouble(id obj) {
     if (!obj) return -1.0;
     SEL s = NSSelectorFromString(@"currentVideoMediaTime");
