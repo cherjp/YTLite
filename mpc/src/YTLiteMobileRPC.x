@@ -129,15 +129,68 @@ static NSString *MPCCurrentChannelURL(NSString *author) {
 
 // Stable per-playback-session timestamps: recomputed only when the track or
 // playback session genuinely changes, never from a stale position sample.
-static int64_t gSessionStartMs = 0;
+static int64_t gSessionStartMs = 0;      // wall-clock anchor adjusted for rate
 static NSString *gSessionKey = nil;
-static BOOL gWasPlayingLast = NO;
+static double gSessionPosMs = 0;         // logical media position at gSessionStartMs (unscaled seconds*1000)
+static double gSessionRate = 1.0;        // playback speed used for that anchor
+static BOOL gSessionAnchored = NO;
+
+// Read current media position directly from YTPlayerViewController via well-known float/double getters.
+static BOOL gMPCDirectPosDecl = YES;
+static double MPCReadCurrentPositionDouble(id obj) {
+    if (!obj) return -1.0;
+    SEL s = NSSelectorFromString(@"currentVideoMediaTime");
+    if ([obj respondsToSelector:s]) return (double)((double (*)(id, SEL))objc_msgSend)(obj, s);
+    return -1.0;
+}
+
+static double MPCReadCurrentRateFloat(void) {
+    UIViewController *pvc = nil;
+    extern UIViewController *MPCFindActivePlayerVCShared(void);
+    // Use NSRunLoop-free lookup via connectedScenes for main thread.
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class] || scene.activationState != UISceneActivationStateForegroundActive) continue;
+        for (UIWindow *win in ((UIWindowScene *)scene).windows) {
+            if (win.hidden || win.alpha <= 0.01) continue;
+            UIViewController *vc = win.rootViewController;
+            // BFS shallow search up to 14 levels
+            NSMutableArray<UIViewController *> *queue = [NSMutableArray arrayWithObject:vc];
+            NSUInteger head = 0, guard = 0;
+            Class cls = NSClassFromString(@"YTPlayerViewController");
+            while (head < queue.count && guard++ < 400) {
+                UIViewController *cur = queue[head++];
+                if (cls && [cur isKindOfClass:cls]) { pvc = cur; break; }
+                [queue addObjectsFromArray:cur.childViewControllers];
+            }
+            if (pvc) break;
+        }
+        if (pvc) break;
+    }
+    if (!pvc) return 1.0;
+    id av = MPCObjectProperty(pvc, @"activeVideo");
+    id mp = MPCObjectProperty(av, @"mediaPlayer");
+    SEL rsel = NSSelectorFromString(@"rate");
+    if (mp && [mp respondsToSelector:rsel]) {
+        float r = ((float (*)(id, SEL))objc_msgSend)(mp, rsel);
+        if (r > 0.01f && r <= 16.0f && isfinite(r)) return r;
+    }
+    return 1.0;
+}
 
 static void MPCResetSessionStart(MPCMediaUpdate *update) {
-    int64_t nowMs = (int64_t)(NSDate.date.timeIntervalSince1970 * 1000.0);
-    double posMs = MAX(0.0, MIN(update.currentTime * 1000.0, update.totalTime > 0 ? update.totalTime * 1000.0 : update.currentTime * 1000.0));
-    // On a fresh session (track change / replay from 0) anchor start near now.
-    gSessionStartMs = nowMs - (int64_t)posMs;
+    double posMs = update.currentTime * 1000.0;
+    if (!isfinite(posMs) || posMs < 0) posMs = 0;
+    double totalMs = (isfinite(update.totalTime) && update.totalTime > 0) ? update.totalTime * 1000.0 : 0;
+    if (totalMs > 0) posMs = MIN(posMs, totalMs);
+
+    double rate = MPCReadCurrentRateFloat();
+    if (!isfinite(rate) || rate <= 0.05) rate = 1.0;
+    gSessionRate = rate;
+    // Anchor logical position = posMs and wall-clock start = now - posMs/rate so that
+    // (now - start)*rate equals logical position.
+    gSessionPosMs = posMs;
+    gSessionStartMs = (int64_t)(NSDate.date.timeIntervalSince1970 * 1000.0) - (int64_t)(posMs / rate);
+    gSessionAnchored = YES;
 }
 
 static BOOL MPCPublishUpdate(MPCMediaUpdate *update, BOOL refresh) {
@@ -146,11 +199,12 @@ static BOOL MPCPublishUpdate(MPCMediaUpdate *update, BOOL refresh) {
         if (client.isReady) [client clearPresence];
         gSessionStartMs = 0;
         gSessionKey = nil;
+        gSessionAnchored = NO;
         return NO;
     }
     if (!client || !client.isReady) return NO;
     NSString *key = [NSString stringWithFormat:@"%@|%@", update.videoID ?: @"", update.title ?: @""];
-    if (![key isEqualToString:gSessionKey] || gSessionStartMs <= 0) {
+    if (![key isEqualToString:gSessionKey] || !gSessionAnchored) {
         gSessionKey = key;
         MPCResetSessionStart(update);
     }
@@ -161,15 +215,23 @@ static BOOL MPCPublishUpdate(MPCMediaUpdate *update, BOOL refresh) {
     if (activity) {
         double totalMs = isfinite(update.totalTime) ? update.totalTime * 1000.0 : 0.0;
         if (update.playing && totalMs > 0) {
-            activity.startTimestamp = @(gSessionStartMs);
-            activity.endTimestamp = @(gSessionStartMs + (int64_t)totalMs);
+            // Discord computes elapsed = (now - start) using wall time, so scale timestamps
+            // by playback rate: end = start + totalMs / rate, and drift-correct anchor gently.
+            double livePosMs = gSessionPosMs + ((double)nowMs - (double)gSessionStartMs) * gSessionRate;
+            double reportedPosMs = update.currentTime * 1000.0;
+            // Re-anchor only when live position and Discord's expected position diverge >1.5s (e.g. after seek).
+            if (isfinite(reportedPosMs) && reportedPosMs > 0 && fabs(reportedPosMs - livePosMs) > 1500.0) {
+                MPCResetSessionStart(update);
+            }
+            int64_t startMs = gSessionStartMs;
+            int64_t endMs = startMs + (int64_t)((double)gSessionPosMs / gSessionRate) + (int64_t)((totalMs - gSessionPosMs) / gSessionRate);
+            activity.startTimestamp = @(startMs);
+            activity.endTimestamp = @(endMs > startMs ? endMs : startMs + 1);
         } else {
-            // Avoid seekbar jumping ahead when paused or timestamps not applicable.
             activity.startTimestamp = nil;
             activity.endTimestamp = nil;
         }
     }
-    gWasPlayingLast = update.playing;
     if (refresh && activity) [client refreshPresence:activity];
     else [client setPresence:activity];
     return YES;
@@ -407,6 +469,13 @@ static MPCMediaUpdate *MPCCurrentAnyUpdate(void) {
     MPCMediaUpdate *live = MPCReadStandaloneUpdate();
     if (live && live.title.length > 0) {
         gLastGoodUpdate = live;
+    } else if (gExplicitPaused && gLastGoodUpdate) {
+        // During pause, still keep position fresh from direct YTPlayerViewController read.
+        UIViewController *pvc = MPCFindActivePlayerVC();
+        double pos = MPCReadCurrentPositionDouble(pvc);
+        if (pos >= 0 && isfinite(pos)) {
+            gLastGoodUpdate.currentTime = pos;
+        }
     }
     if (gExplicitPaused) {
         // While explicitly paused, NEVER return nil: publish the cached known track as paused.
@@ -832,14 +901,23 @@ static void NotifyPauseState(BOOL paused, NSString *source) {
         MPCDiscordClient *client = MPCClient();
         if (!client.isReady || !MPCMobileIsEnabled()) return;
         if (paused) {
+            UIViewController *pvc = MPCFindActivePlayerVC();
+            double pos = MPCReadCurrentPositionDouble(pvc);
+            if (pos >= 0 && isfinite(pos) && gLastGoodUpdate) gLastGoodUpdate.currentTime = pos;
+            gSessionAnchored = NO;
             MPCMediaUpdate *p = MPCPausedCopyOfUpdate(gLastGoodUpdate);
             MPCPublishUpdate(p, NO);
             MPCLogMessage(@"pause: published cached paused state");
         } else {
             // Resume: ALWAYS publish playing=YES (never the paused copy) with a fresh start timestamp.
+            UIViewController *pvc = MPCFindActivePlayerVC();
+            double pos = MPCReadCurrentPositionDouble(pvc);
+            if (pos >= 0 && isfinite(pos) && gLastGoodUpdate) gLastGoodUpdate.currentTime = pos;
             MPCMediaUpdate *live = MPCReadStandaloneUpdate();
             MPCMediaUpdate *u = live ? MPCCopyOfUpdate(live, YES) : MPCCopyOfUpdate(gLastGoodUpdate, YES);
-            gSessionKey = nil; // forces fresh start timestamp on next MPCPublishUpdate
+            // Anchor exactly at the known media position (not 0) so seekbar resumes from where it paused.
+            gSessionKey = nil;
+            gSessionAnchored = NO;
             if (u) MPCPublishUpdate(u, NO);
             MPCLogMessage(@"play: published resume playing state");
         }
